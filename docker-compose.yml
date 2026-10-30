@@ -1,0 +1,199 @@
+version: "3.9"
+
+# ============================================================
+# Nexsas AI Outreach — Development Infrastructure
+# ============================================================
+# Usage:
+#   docker compose up -d          — Start all services
+#   docker compose down           — Stop all services
+#   docker compose logs -f <svc>  — Tail logs for a service
+#
+# The Next.js frontend runs OUTSIDE Docker via `npm run dev`.
+# ============================================================
+
+services:
+  # ======================== PostgreSQL ========================
+  postgres:
+    image: postgres:16-alpine
+    container_name: nexsas-postgres
+    restart: unless-stopped
+    environment:
+      POSTGRES_USER: ${POSTGRES_USER:-nexsas}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-nexsas_dev}
+      POSTGRES_DB: ${POSTGRES_DB:-nexsas}
+    ports:
+      - "5432:5432"
+    volumes:
+      - postgres_data:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U ${POSTGRES_USER:-nexsas}"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+
+  # ======================== Valkey (Redis-compatible) ========================
+  valkey:
+    image: valkey/valkey:8-alpine
+    container_name: nexsas-valkey
+    restart: unless-stopped
+    ports:
+      - "6379:6379"
+    volumes:
+      - valkey_data:/data
+    healthcheck:
+      test: ["CMD", "valkey-cli", "ping"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+
+  # ======================== FastAPI Backend ========================
+  backend:
+    build:
+      context: ./backend
+      dockerfile: Dockerfile
+    container_name: nexsas-backend
+    restart: unless-stopped
+    env_file: .env
+    environment:
+      DATABASE_URL: postgresql+asyncpg://nexsas:nexsas_dev@postgres:5432/nexsas
+      DATABASE_URL_SYNC: postgresql://nexsas:nexsas_dev@postgres:5432/nexsas
+      VALKEY_URL: valkey://valkey:6379/0
+      GROQ_MODEL: llama-3.3-70b-versatile
+      SMTP_TEST_HOST: mailpit
+      SMTP_TEST_PORT: 1025
+      MINIO_ENDPOINT: minio:9000
+    ports:
+      - "8000:8000"
+    volumes:
+      - ./backend:/app
+    depends_on:
+      postgres:
+        condition: service_healthy
+      valkey:
+        condition: service_healthy
+
+  # ======================== Celery Background Worker ========================
+  celery-worker:
+    build:
+      context: ./backend
+      dockerfile: Dockerfile
+    container_name: nexsas-celery-worker
+    restart: unless-stopped
+    env_file: .env
+    environment:
+      DATABASE_URL: postgresql+asyncpg://nexsas:nexsas_dev@postgres:5432/nexsas
+      DATABASE_URL_SYNC: postgresql://nexsas:nexsas_dev@postgres:5432/nexsas
+      VALKEY_URL: valkey://valkey:6379/0
+      GROQ_MODEL: llama-3.3-70b-versatile
+      SMTP_TEST_HOST: mailpit
+      SMTP_TEST_PORT: 1025
+      MINIO_ENDPOINT: minio:9000
+    volumes:
+      - ./backend:/app
+    depends_on:
+      postgres:
+        condition: service_healthy
+      valkey:
+        condition: service_healthy
+    command: celery -A app.worker worker --loglevel=info --concurrency=2
+
+  # ======================== Mailpit (Dev Email) ========================
+  mailpit:
+    image: axllent/mailpit:latest
+    container_name: nexsas-mailpit
+    restart: unless-stopped
+    ports:
+      - "8025:8025"   # Web UI
+      - "1025:1025"   # SMTP
+    environment:
+      MP_MAX_MESSAGES: 5000
+      MP_DATABASE: /data/mailpit.db
+    volumes:
+      - mailpit_data:/data
+
+  # ======================== MinIO (Object Storage) ========================
+  minio:
+    image: minio/minio:latest
+    container_name: nexsas-minio
+    restart: unless-stopped
+    environment:
+      MINIO_ROOT_USER: ${MINIO_ACCESS_KEY:-nexsas_minio}
+      MINIO_ROOT_PASSWORD: ${MINIO_SECRET_KEY:-nexsas_minio_secret}
+    ports:
+      - "9000:9000"   # API
+      - "9001:9001"   # Console
+    volumes:
+      - minio_data:/data
+    command: server /data --console-address ":9001"
+    healthcheck:
+      test: ["CMD", "mc", "ready", "local"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+
+  # ======================== n8n (Automation) ========================
+  n8n:
+    image: n8nio/n8n:latest
+    container_name: nexsas-n8n
+    restart: unless-stopped
+    environment:
+      N8N_BASIC_AUTH_ACTIVE: "true"
+      N8N_BASIC_AUTH_USER: admin
+      N8N_BASIC_AUTH_PASSWORD: ${N8N_WEBHOOK_SECRET:-change_me}
+      WEBHOOK_URL: http://localhost:5678
+      GENERIC_TIMEZONE: UTC
+    ports:
+      - "5678:5678"
+    volumes:
+      - n8n_data:/home/node/.n8n
+
+  # ======================== ASLI Mail V4.0.26 Core (Sandesh AI Mail Engine) ========================
+  asli-mail:
+    build:
+      context: ../acellemail_v4.0.26
+      dockerfile: Dockerfile
+    container_name: nexsas-asli-mail
+    restart: unless-stopped
+    environment:
+      APP_NAME: "Sandesh AI"
+      APP_ENV: local
+      APP_DEBUG: "true"
+      DB_CONNECTION: mysql
+      DB_HOST: asli-mail-db
+      DB_PORT: 3306
+      DB_DATABASE: sandesh_mail
+      DB_USERNAME: sandesh_user
+      DB_PASSWORD: ${ASLI_MAIL_DB_PASSWORD:-sandesh_mail_dev_pass}
+    ports:
+      - "8080:80"
+    depends_on:
+      asli-mail-db:
+        condition: service_healthy
+
+  # ======================== ASLI Mail Database (MariaDB) ========================
+  asli-mail-db:
+    image: mariadb:10.11
+    container_name: nexsas-asli-mail-db
+    restart: unless-stopped
+    environment:
+      MYSQL_ROOT_PASSWORD: ${ASLI_MAIL_ROOT_PASSWORD:-sandesh_root_dev}
+      MYSQL_DATABASE: sandesh_mail
+      MYSQL_USER: sandesh_user
+      MYSQL_PASSWORD: ${ASLI_MAIL_DB_PASSWORD:-sandesh_mail_dev_pass}
+    ports:
+      - "3307:3306"
+    volumes:
+      - asli_mail_data:/var/lib/mysql
+    healthcheck:
+      test: ["CMD", "healthcheck.sh", "--connect", "--innodb_initialized"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+
+volumes:
+  postgres_data:
+  valkey_data:
+  mailpit_data:
+  minio_data:
+  n8n_data:
+  asli_mail_data:

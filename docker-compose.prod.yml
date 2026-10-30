@@ -1,0 +1,196 @@
+version: "3.9"
+
+# ============================================================
+# Nexsas AI Outreach — Production Infrastructure Architecture
+# ============================================================
+# Usage:
+#   docker compose -f docker-compose.prod.yml up -d --build
+#   docker compose -f docker-compose.prod.yml logs -f
+# ============================================================
+
+services:
+  # ======================== Reverse Proxy ========================
+  nginx:
+    image: nginx:alpine
+    container_name: nexsas-prod-nginx
+    restart: always
+    ports:
+      - "80:80"
+      - "443:443"
+    volumes:
+      - ./nginx/nginx.conf:/etc/nginx/nginx.conf:ro
+      - nginx_logs:/var/log/nginx
+    depends_on:
+      - frontend
+      - backend
+    networks:
+      - nexsas-network
+
+  # ======================== Next.js Frontend ========================
+  frontend:
+    build:
+      context: .
+      dockerfile: Dockerfile
+    container_name: nexsas-prod-frontend
+    restart: always
+    environment:
+      - NODE_ENV=production
+      - NEXT_PUBLIC_API_URL=/api/v1
+    networks:
+      - nexsas-network
+
+  # ======================== FastAPI Backend ========================
+  backend:
+    build:
+      context: ./backend
+      dockerfile: Dockerfile.prod
+    container_name: nexsas-prod-backend
+    restart: always
+    env_file:
+      - .env.production
+    environment:
+      - ENV_NAME=production
+      - DEBUG=false
+      - DATABASE_URL=postgresql+asyncpg://${POSTGRES_USER:-nexsas}:${POSTGRES_PASSWORD:-nexsas_secure_password}@postgres:5432/${POSTGRES_DB:-nexsas}
+      - DATABASE_URL_SYNC=postgresql://${POSTGRES_USER:-nexsas}:${POSTGRES_PASSWORD:-nexsas_secure_password}@postgres:5432/${POSTGRES_DB:-nexsas}
+      - VALKEY_URL=valkey://valkey:6379/0
+      - MINIO_ENDPOINT=minio:9000
+    depends_on:
+      postgres:
+        condition: service_healthy
+      valkey:
+        condition: service_healthy
+    networks:
+      - nexsas-network
+
+  # ======================== Celery Worker ========================
+  celery-worker:
+    build:
+      context: ./backend
+      dockerfile: Dockerfile.prod
+    container_name: nexsas-prod-celery
+    restart: always
+    env_file:
+      - .env.production
+    environment:
+      - ENV_NAME=production
+      - DEBUG=false
+      - DATABASE_URL=postgresql+asyncpg://${POSTGRES_USER:-nexsas}:${POSTGRES_PASSWORD:-nexsas_secure_password}@postgres:5432/${POSTGRES_DB:-nexsas}
+      - DATABASE_URL_SYNC=postgresql://${POSTGRES_USER:-nexsas}:${POSTGRES_PASSWORD:-nexsas_secure_password}@postgres:5432/${POSTGRES_DB:-nexsas}
+      - VALKEY_URL=valkey://valkey:6379/0
+      - MINIO_ENDPOINT=minio:9000
+    command: celery -A app.worker worker --loglevel=info --concurrency=4
+    depends_on:
+      postgres:
+        condition: service_healthy
+      valkey:
+        condition: service_healthy
+    networks:
+      - nexsas-network
+
+  # ======================== PostgreSQL Database ========================
+  postgres:
+    image: postgres:16-alpine
+    container_name: nexsas-prod-postgres
+    restart: always
+    environment:
+      POSTGRES_USER: ${POSTGRES_USER:-nexsas}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-nexsas_secure_password}
+      POSTGRES_DB: ${POSTGRES_DB:-nexsas}
+    volumes:
+      - postgres_prod_data:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U ${POSTGRES_USER:-nexsas}"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+    networks:
+      - nexsas-network
+
+  # ======================== Valkey (Redis-compatible) ========================
+  valkey:
+    image: valkey/valkey:8-alpine
+    container_name: nexsas-prod-valkey
+    restart: always
+    volumes:
+      - valkey_prod_data:/data
+    healthcheck:
+      test: ["CMD", "valkey-cli", "ping"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+    networks:
+      - nexsas-network
+
+  # ======================== MinIO Object Storage ========================
+  minio:
+    image: minio/minio:latest
+    container_name: nexsas-prod-minio
+    restart: always
+    environment:
+      MINIO_ROOT_USER: ${MINIO_ACCESS_KEY:-nexsas_minio_admin}
+      MINIO_ROOT_PASSWORD: ${MINIO_SECRET_KEY:-nexsas_minio_strong_secret}
+    volumes:
+      - minio_prod_data:/data
+    command: server /data --console-address ":9001"
+    healthcheck:
+      test: ["CMD", "mc", "ready", "local"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+    networks:
+      - nexsas-network
+
+  # ======================== ASLI Mail V4.0.26 Core (Sandesh AI Mail Engine) ========================
+  asli-mail:
+    build:
+      context: ../acellemail_v4.0.26
+      dockerfile: Dockerfile
+    container_name: sandesh-asli-mail
+    restart: always
+    environment:
+      - APP_NAME=Sandesh AI
+      - APP_ENV=production
+      - APP_DEBUG=false
+      - DB_CONNECTION=mysql
+      - DB_HOST=asli-mail-db
+      - DB_PORT=3306
+      - DB_DATABASE=sandesh_mail
+      - DB_USERNAME=sandesh_user
+      - DB_PASSWORD=${ASLI_MAIL_DB_PASSWORD:-sandesh_mail_secure_pass}
+    depends_on:
+      asli-mail-db:
+        condition: service_healthy
+    networks:
+      - nexsas-network
+
+  # ======================== ASLI Mail Database (MariaDB) ========================
+  asli-mail-db:
+    image: mariadb:10.11
+    container_name: sandesh-asli-mail-db
+    restart: always
+    environment:
+      MYSQL_ROOT_PASSWORD: ${ASLI_MAIL_ROOT_PASSWORD:-sandesh_root_secret}
+      MYSQL_DATABASE: sandesh_mail
+      MYSQL_USER: sandesh_user
+      MYSQL_PASSWORD: ${ASLI_MAIL_DB_PASSWORD:-sandesh_mail_secure_pass}
+    volumes:
+      - asli_mail_prod_data:/var/lib/mysql
+    healthcheck:
+      test: ["CMD", "healthcheck.sh", "--connect", "--innodb_initialized"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+    networks:
+      - nexsas-network
+
+networks:
+  nexsas-network:
+    driver: bridge
+
+volumes:
+  postgres_prod_data:
+  valkey_prod_data:
+  minio_prod_data:
+  asli_mail_prod_data:
+  nginx_logs:
