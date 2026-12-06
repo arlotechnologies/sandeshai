@@ -57,7 +57,8 @@ export interface StageCreatePayload {
 // -- Deal CRUD --------------------------------------------------
 
 export async function getDeals(workspaceId: string): Promise<Deal[]> {
-  return apiRequest<Deal[]>(`/deals?workspace_id=${workspaceId}`);
+  const res = await apiRequest<Deal[] | { items: Deal[] }>(`/deals?workspace_id=${workspaceId}`);
+  return Array.isArray(res) ? res : (res.items || []);
 }
 
 export async function createDeal(payload: DealCreatePayload): Promise<Deal> {
@@ -99,8 +100,7 @@ export async function createPipelineStage(payload: StageCreatePayload): Promise<
 }
 
 export async function seedPipelineStages(workspaceId: string): Promise<PipelineStage[]> {
-  return apiRequest<PipelineStage[]>('/pipeline/seed', {
+  return apiRequest<PipelineStage[]>(`/pipeline/seed?workspace_id=${workspaceId}`, {
     method: 'POST',
-    body: JSON.stringify({ workspace_id: workspaceId }),
   });
 }

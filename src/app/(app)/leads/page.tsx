@@ -7,6 +7,8 @@ import RevealAnimation from '@/src/components/animation/reveal-animation';
 import DataTable, { Column } from '@/src/components/app/data-table/data-table';
 import EmptyState from '@/src/components/app/empty-state/empty-state';
 import { getLeads, createLead, Lead as ApiLead, batchAnalyzeLeads } from '@/src/lib/api/leads';
+import { resolveActiveWorkspaceId } from '@/src/lib/auth-helpers';
+import { useToast } from '@/src/context/ToastContext';
 import { SparklesIcon, TargetIcon, PlusIcon, RefreshCwIcon } from '@/src/components/shared/icons/untitled-icons';
 
 interface LeadRow {
@@ -25,6 +27,8 @@ interface LeadRow {
 
 export default function LeadsPage() {
   const router = useRouter();
+  const toast = useToast();
+  const [workspaceId, setWorkspaceId] = useState('');
   const [leadsList, setLeadsList] = useState<LeadRow[]>([]);
   const [selectedRows, setSelectedRows] = useState<(LeadRow & Record<string, unknown>)[]>([]);
   const [loading, setLoading] = useState(true);
@@ -45,7 +49,13 @@ export default function LeadsPage() {
   const loadData = async () => {
     try {
       setLoading(true);
-      const res = await getLeads('');
+      const wsId = workspaceId || (await resolveActiveWorkspaceId());
+      setWorkspaceId(wsId);
+      if (!wsId) {
+        setLeadsList([]);
+        return;
+      }
+      const res = await getLeads(wsId);
       const mapped: LeadRow[] = (res.items || []).map((l: ApiLead) => ({
         id: l.id,
         name: l.full_name || `${l.first_name || ''} ${l.last_name || ''}`.trim() || (l.email ? l.email.split('@')[0] : 'Prospect'),
@@ -140,8 +150,13 @@ export default function LeadsPage() {
       const firstName = parts[0] || 'Lead';
       const lastName = parts.slice(1).join(' ') || '';
 
+      const wsId = workspaceId || (await resolveActiveWorkspaceId());
+      if (!wsId) {
+        toast.error('No active workspace', 'Please complete workspace setup first.');
+        return;
+      }
       await createLead({
-        workspace_id: '',
+        workspace_id: wsId,
         first_name: firstName,
         last_name: lastName,
         email: newLead.email.trim(),
@@ -152,9 +167,10 @@ export default function LeadsPage() {
 
       setIsAddModalOpen(false);
       setNewLead({ name: '', email: '', title: '', company: '', campaign: 'General Outreach', score: 80 });
+      toast.success('Lead added', newLead.email.trim());
       await loadData();
     } catch (err: any) {
-      alert(`Failed to create lead: ${err?.message || err}`);
+      toast.error('Failed to create lead', err?.message || String(err));
     }
   };
 

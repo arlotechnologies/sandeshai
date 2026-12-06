@@ -1,5 +1,7 @@
 'use client';
 
+import { apiRequest } from './api/client';
+
 export interface UserSession {
   user: {
     id: string;
@@ -72,4 +74,28 @@ export function isOnboardingCompleted(): boolean {
 export function markOnboardingCompleted() {
   if (typeof window === 'undefined') return;
   localStorage.setItem(ONBOARDING_KEY, 'true');
+}
+
+export async function resolveActiveWorkspaceId(): Promise<string> {
+  if (typeof window !== 'undefined') {
+    const stored = localStorage.getItem('nexsas_workspace_id');
+    if (stored) return stored;
+    const session = getLocalSession();
+    if (session?.workspaceId) return session.workspaceId;
+  }
+  try {
+    const orgs = await apiRequest<{ id: string }[]>('/organizations');
+    if (orgs?.length > 0) {
+      const wss = await apiRequest<{ id: string }[]>(`/workspaces?organization_id=${orgs[0].id}`);
+      if (wss?.length > 0) {
+        if (typeof window !== 'undefined') {
+          localStorage.setItem('nexsas_workspace_id', wss[0].id);
+        }
+        return wss[0].id;
+      }
+    }
+  } catch {
+    // ignore if unauthenticated
+  }
+  return '';
 }

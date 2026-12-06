@@ -1,5 +1,6 @@
 import { clerkMiddleware, createRouteMatcher } from '@clerk/nextjs/server';
 import { NextResponse } from 'next/server';
+import { DEMO_MODE } from '@/src/lib/demo';
 
 const isPublicRoute = createRouteMatcher([
   '/',
@@ -35,8 +36,8 @@ export default clerkMiddleware(async (auth, request) => {
     return NextResponse.redirect(dashboardUrl);
   }
 
-  // Protect all non-public routes
-  if (!isPublicRoute(request)) {
+  // Protect all non-public routes (skipped in local demo mode only)
+  if (!DEMO_MODE && !isPublicRoute(request)) {
     await auth.protect();
   }
 });

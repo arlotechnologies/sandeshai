@@ -193,7 +193,7 @@ export default function Topbar() {
           ) : (
             <button
               type="button"
-              onClick={() => setSearchOpen(true)}
+              onClick={() => window.dispatchEvent(new CustomEvent('open-command-palette'))}
               className={`flex items-center gap-2 rounded-xl border px-3 py-2 transition-all cursor-pointer shadow-xs ${
                 isLight
                   ? 'bg-slate-50 border-slate-200 text-slate-500 hover:text-slate-900 hover:border-slate-300 hover:bg-slate-100'

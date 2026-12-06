@@ -6,6 +6,7 @@ import EmptyState from '@/src/components/app/empty-state/empty-state';
 import { StatCardSkeleton } from '@/src/components/app/loading-skeleton/loading-skeleton';
 import { getDashboardSummary, DashboardSummary } from '@/src/lib/api/dashboard';
 import { getCampaigns, Campaign } from '@/src/lib/api/campaigns';
+import { resolveActiveWorkspaceId } from '@/src/lib/auth-helpers';
 import {
   SendIcon,
   MailIcon,
@@ -25,9 +26,10 @@ export default function AnalyticsPage() {
     async function load() {
       try {
         setLoading(true);
+        const wsId = await resolveActiveWorkspaceId();
         const [sum, camps] = await Promise.all([
           getDashboardSummary().catch(() => null),
-          getCampaigns('').catch(() => []),
+          wsId ? getCampaigns(wsId).catch(() => []) : Promise.resolve([]),
         ]);
         setSummary(sum);
         setCampaigns(camps || []);

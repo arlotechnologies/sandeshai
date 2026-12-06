@@ -2,7 +2,13 @@
 
 import { useState } from 'react';
 import RevealAnimation from '@/src/components/animation/reveal-animation';
-import { sendCopilotMessage } from '@/src/lib/api/copilot';
+import {
+  confirmCopilotAction,
+  sendCopilotMessage,
+  type CopilotPendingAction,
+  type CopilotToolCall,
+} from '@/src/lib/api/copilot';
+import { resolveActiveWorkspaceId } from '@/src/lib/auth-helpers';
 import {
   BotIcon,
   SparklesIcon,
@@ -14,7 +20,8 @@ interface ChatMessage {
   id: string;
   role: 'user' | 'assistant';
   content: string;
-  toolCall?: { tool: string; data: any };
+  toolCalls?: CopilotToolCall[];
+  pending?: Array<CopilotPendingAction & { state: 'idle' | 'working' | 'applied' | 'dismissed' | 'failed'; error?: string }>;
   time: string;
 }
 
@@ -58,8 +65,9 @@ export default function CopilotPage() {
 
     try {
       // Send query to backend AI Copilot grounded in real workspace data
+      const workspaceId = await resolveActiveWorkspaceId();
       const res = await sendCopilotMessage({
-        workspace_id: '',
+        workspace_id: workspaceId,
         prompt: query,
         session_id: sessionId,
       });
@@ -72,7 +80,8 @@ export default function CopilotPage() {
         id: (Date.now() + 1).toString(),
         role: 'assistant',
         content: res.response?.content || 'No response generated.',
-        toolCall: res.response?.tool_calls?.[0],
+        toolCalls: res.response?.tool_calls ?? [],
+        pending: (res.response?.pending_actions ?? []).map((a) => ({ ...a, state: 'idle' as const })),
         time: new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }),
       };
 
@@ -89,6 +98,24 @@ export default function CopilotPage() {
       ]);
     } finally {
       setLoading(false);
+    }
+  };
+
+  const setActionState = (msgId: string, token: string, state: 'idle' | 'working' | 'applied' | 'dismissed' | 'failed', error?: string) =>
+    setMessages((prev) =>
+      prev.map((m) =>
+        m.id === msgId ? { ...m, pending: m.pending?.map((a) => (a.token === token ? { ...a, state, error } : a)) } : m
+      )
+    );
+
+  const handleConfirm = async (msgId: string, token: string) => {
+    setActionState(msgId, token, 'working');
+    try {
+      const workspaceId = await resolveActiveWorkspaceId();
+      await confirmCopilotAction(workspaceId, token);
+      setActionState(msgId, token, 'applied');
+    } catch (e: any) {
+      setActionState(msgId, token, 'failed', e?.message || 'Could not apply this action.');
     }
   };
 
@@ -165,6 +192,60 @@ export default function CopilotPage() {
                   <div className="font-inter-tight text-tagline-3 leading-relaxed whitespace-pre-wrap">
                     {m.content}
                   </div>
+
+                  {m.toolCalls && m.toolCalls.length > 0 && (
+                    <div className="flex flex-wrap gap-1.5 pt-1">
+                      {m.toolCalls.map((t, i) => (
+                        <span
+                          key={i}
+                          title={t.summary}
+                          className={`font-ibm-plex-mono text-[10px] px-2 py-0.5 rounded border ${
+                            t.ok === false
+                              ? 'border-red-400/30 bg-red-400/10 text-red-300'
+                              : 'border-white/10 bg-white/[0.04] text-white/50'
+                          }`}
+                        >
+                          {t.tool}
+                          {t.summary ? ` · ${t.summary}` : ''}
+                        </span>
+                      ))}
+                    </div>
+                  )}
+
+                  {m.pending && m.pending.length > 0 && (
+                    <div className="space-y-2 pt-2">
+                      {m.pending.map((a) => (
+                        <div key={a.token} className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-opai-purple/30 bg-opai-purple/10 px-3 py-2">
+                          <span className="font-inter-tight text-[13px] text-white/90">{a.label}</span>
+                          {a.state === 'applied' ? (
+                            <span className="font-ibm-plex-mono text-[11px] text-opai-green">Applied</span>
+                          ) : a.state === 'dismissed' ? (
+                            <span className="font-ibm-plex-mono text-[11px] text-white/40">Dismissed</span>
+                          ) : (
+                            <div className="flex items-center gap-2">
+                              {a.state === 'failed' && <span className="text-[11px] text-red-300">{a.error}</span>}
+                              <button
+                                type="button"
+                                disabled={a.state === 'working'}
+                                onClick={() => handleConfirm(m.id, a.token)}
+                                className="px-3 py-1 rounded-lg bg-opai-green text-black text-[12px] font-semibold disabled:opacity-50 cursor-pointer"
+                              >
+                                {a.state === 'working' ? 'Applying…' : 'Confirm'}
+                              </button>
+                              <button
+                                type="button"
+                                disabled={a.state === 'working'}
+                                onClick={() => setActionState(m.id, a.token, 'dismissed')}
+                                className="px-3 py-1 rounded-lg border border-white/15 text-white/70 text-[12px] cursor-pointer"
+                              >
+                                Dismiss
+                              </button>
+                            </div>
+                          )}
+                        </div>
+                      ))}
+                    </div>
+                  )}
                 </div>
 
                 {m.role === 'user' && (
@@ -178,7 +259,7 @@ export default function CopilotPage() {
             {loading && (
               <div className="flex items-center gap-3 text-white/50 font-ibm-plex-mono text-[12px] p-2">
                 <span className="size-2 rounded-full bg-opai-purple animate-ping" />
-                <span>Querying workspace database & AI engine...</span>
+                <span>Thinking and checking your workspace data...</span>
               </div>
             )}
           </div>

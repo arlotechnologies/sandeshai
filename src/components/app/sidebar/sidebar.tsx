@@ -51,6 +51,10 @@ const MORE_NAV_ITEMS = [
   { label: 'Email Templates', href: '/templates', icon: FileTextIcon },
   { label: 'Analytics', href: '/analytics', icon: TrendingUpIcon },
   { label: 'Automations', href: '/automations', icon: PlugIcon, badge: 'n8n' },
+  { label: 'Sending Domains', href: '/domains', icon: ShieldCheckIcon },
+  { label: 'Email Logs', href: '/email-logs', icon: InboxIcon },
+  { label: 'AI Reply Agent', href: '/agent', icon: BotIcon, badge: 'AI' },
+  { label: 'Developers', href: '/developers', icon: FileTextIcon },
   { label: 'Settings', href: '/settings', icon: SettingsIcon },
 ];
 

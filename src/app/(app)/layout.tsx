@@ -2,8 +2,11 @@
 
 import Sidebar from '@/src/components/app/sidebar/sidebar';
 import Topbar from '@/src/components/app/topbar/topbar';
+import CommandPalette from '@/src/components/app/command-palette/command-palette';
 import { ThemeProvider, useTheme } from '@/src/context/ThemeContext';
+import { ToastProvider } from '@/src/context/ToastContext';
 import { useAuth, useUser } from '@clerk/nextjs';
+import { DEMO_MODE, bootstrapDemoSession } from '@/src/lib/demo';
 import { useRouter } from 'next/navigation';
 import { ReactNode, useEffect, useState } from 'react';
 
@@ -15,6 +18,13 @@ function AppLayoutContent({ children }: { children: ReactNode }) {
   const [isSynced, setIsSynced] = useState(false);
 
   useEffect(() => {
+    if (DEMO_MODE) {
+      bootstrapDemoSession().then((ok) => {
+        if (!ok) console.warn('Demo mode: could not load demo workspace. Run `python seed_demo.py` in backend/.');
+        setIsSynced(true);
+      });
+      return;
+    }
     if (isLoaded) {
       if (!isSignedIn) {
         router.replace('/sign-in');
@@ -29,7 +39,7 @@ function AppLayoutContent({ children }: { children: ReactNode }) {
 
   const isLight = theme === 'light';
 
-  if (!isLoaded || (!isSignedIn && !isSynced)) {
+  if (DEMO_MODE ? !isSynced : !isLoaded || (!isSignedIn && !isSynced)) {
     return (
       <div className={`flex h-screen w-screen items-center justify-center ${isLight ? 'bg-slate-50' : 'bg-[#090b10]'}`}>
         <div className="flex flex-col items-center gap-4">
@@ -66,7 +76,10 @@ function AppLayoutContent({ children }: { children: ReactNode }) {
 export default function AppLayout({ children }: { children: ReactNode }) {
   return (
     <ThemeProvider>
-      <AppLayoutContent>{children}</AppLayoutContent>
+      <ToastProvider>
+        <CommandPalette />
+        <AppLayoutContent>{children}</AppLayoutContent>
+      </ToastProvider>
     </ThemeProvider>
   );
 }

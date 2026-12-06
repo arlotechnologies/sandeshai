@@ -6,6 +6,8 @@ import RevealAnimation from '@/src/components/animation/reveal-animation';
 import DataTable, { Column } from '@/src/components/app/data-table/data-table';
 import EmptyState from '@/src/components/app/empty-state/empty-state';
 import { getCompanies, createCompany, Company as ApiCompany } from '@/src/lib/api/companies';
+import { resolveActiveWorkspaceId } from '@/src/lib/auth-helpers';
+import { useToast } from '@/src/context/ToastContext';
 import { BuildingIcon, PlusIcon, RefreshCwIcon } from '@/src/components/shared/icons/untitled-icons';
 
 interface CompanyRow {
@@ -22,6 +24,8 @@ interface CompanyRow {
 
 export default function CompaniesPage() {
   const router = useRouter();
+  const toast = useToast();
+  const [workspaceId, setWorkspaceId] = useState('');
   const [companiesList, setCompaniesList] = useState<CompanyRow[]>([]);
   const [loading, setLoading] = useState(true);
 
@@ -38,7 +42,13 @@ export default function CompaniesPage() {
   const loadData = async () => {
     try {
       setLoading(true);
-      const res = await getCompanies('');
+      const wsId = workspaceId || (await resolveActiveWorkspaceId());
+      setWorkspaceId(wsId);
+      if (!wsId) {
+        setCompaniesList([]);
+        return;
+      }
+      const res = await getCompanies(wsId);
       const mapped: CompanyRow[] = (res.items || []).map((c: ApiCompany) => ({
         id: c.id,
         name: c.name,
@@ -134,8 +144,13 @@ export default function CompaniesPage() {
     if (!newCompany.name) return;
 
     try {
+      const wsId = workspaceId || (await resolveActiveWorkspaceId());
+      if (!wsId) {
+        toast.error('No active workspace', 'Please complete workspace setup first.');
+        return;
+      }
       await createCompany({
-        workspace_id: '',
+        workspace_id: wsId,
         name: newCompany.name,
         domain: newCompany.domain || undefined,
         industry: newCompany.industry,
@@ -151,9 +166,10 @@ export default function CompaniesPage() {
         size: '50-200 employees',
         status: 'Target',
       });
+      toast.success('Company added', newCompany.name);
       await loadData();
     } catch (err: any) {
-      alert(`Failed to add company: ${err?.message || err}`);
+      toast.error('Failed to add company', err?.message || String(err));
     }
   };
 

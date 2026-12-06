@@ -6,6 +6,8 @@ import RevealAnimation from '@/src/components/animation/reveal-animation';
 import EmptyState from '@/src/components/app/empty-state/empty-state';
 import { StatCardSkeleton } from '@/src/components/app/loading-skeleton/loading-skeleton';
 import { getCampaigns, createCampaign, Campaign } from '@/src/lib/api/campaigns';
+import { resolveActiveWorkspaceId } from '@/src/lib/auth-helpers';
+import { useToast } from '@/src/context/ToastContext';
 import {
   SendIcon,
   MailIcon,
@@ -29,6 +31,8 @@ const STATUS_STYLES: Record<string, string> = {
 };
 
 export default function CampaignsPage() {
+  const toast = useToast();
+  const [workspaceId, setWorkspaceId] = useState('');
   const [campaigns, setCampaigns] = useState<Campaign[]>([]);
   const [loading, setLoading] = useState(true);
   const [showModal, setShowModal] = useState(false);
@@ -40,7 +44,13 @@ export default function CampaignsPage() {
   const loadData = async () => {
     try {
       setLoading(true);
-      const data = await getCampaigns('');
+      const wsId = workspaceId || (await resolveActiveWorkspaceId());
+      setWorkspaceId(wsId);
+      if (!wsId) {
+        setCampaigns([]);
+        return;
+      }
+      const data = await getCampaigns(wsId);
       setCampaigns(data || []);
     } catch (err) {
       console.error('Error loading campaigns:', err);
@@ -64,8 +74,13 @@ export default function CampaignsPage() {
 
     try {
       setCreating(true);
+      const wsId = workspaceId || (await resolveActiveWorkspaceId());
+      if (!wsId) {
+        toast.error('No active workspace', 'Please complete workspace setup first.');
+        return;
+      }
       await createCampaign({
-        workspace_id: '',
+        workspace_id: wsId,
         name: name.trim(),
         description: description.trim() || undefined,
         daily_limit: parseInt(dailyLimit) || 50,
@@ -73,9 +88,10 @@ export default function CampaignsPage() {
       setShowModal(false);
       setName('');
       setDescription('');
+      toast.success('Campaign created', name.trim());
       await loadData();
     } catch (err: any) {
-      alert(`Failed to create campaign: ${err?.message || err}`);
+      toast.error('Failed to create campaign', err?.message || String(err));
     } finally {
       setCreating(false);
     }

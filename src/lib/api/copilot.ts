@@ -17,8 +17,23 @@ export interface CopilotChatResponse {
   response: {
     role: string;
     content: string;
-    tool_calls: Array<{ tool: string; workspace_id: string; data: any }>;
+    tool_calls: CopilotToolCall[];
+    pending_actions?: CopilotPendingAction[];
+    mode?: 'agent' | 'fallback' | 'timeout' | 'error';
   };
+}
+
+export interface CopilotToolCall {
+  tool: string;
+  ok?: boolean;
+  summary?: string;
+  args?: Record<string, unknown>;
+}
+
+export interface CopilotPendingAction {
+  token: string;
+  type: string;
+  label: string;
 }
 
 export interface CopilotSession {
@@ -36,4 +51,11 @@ export async function sendCopilotMessage(payload: CopilotChatPayload): Promise<C
 
 export async function getCopilotSessions(workspaceId: string): Promise<CopilotSession[]> {
   return apiRequest<CopilotSession[]>(`/copilot/sessions?workspace_id=${workspaceId}`);
+}
+
+export async function confirmCopilotAction(workspaceId: string, token: string): Promise<{ status: string; result: unknown }> {
+  return apiRequest('/copilot/actions/confirm', {
+    method: 'POST',
+    body: JSON.stringify({ workspace_id: workspaceId, token }),
+  });
 }
