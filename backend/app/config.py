@@ -87,6 +87,8 @@ class Settings(BaseSettings):
 
     # Valkey / Redis
     valkey_url: str = "valkey://localhost:6379/0"
+    # Set (e.g. redis://localhost:6379/1) to share API rate limits across workers; empty = per-process limit
+    rate_limit_redis_url: str = ""
 
     # Groq AI Inference
     groq_api_key: str = ""

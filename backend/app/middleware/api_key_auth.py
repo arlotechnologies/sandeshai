@@ -25,11 +25,13 @@ _limiters = {}
 
 
 def _limiter(limit: int):
-    from app.utils.rate_limit import SlidingWindowLimiter
+    from app.config import get_settings
+    from app.utils.rate_limit import make_limiter
 
-    if limit not in _limiters:
-        _limiters[limit] = SlidingWindowLimiter(limit)
-    return _limiters[limit]
+    url = get_settings().rate_limit_redis_url
+    if (limit, url) not in _limiters:
+        _limiters[(limit, url)] = make_limiter(limit, url)
+    return _limiters[(limit, url)]
 
 
 class APIKeyContext:

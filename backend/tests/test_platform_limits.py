@@ -27,7 +27,7 @@ from app.models.models import (
     APIKey, BillingEvent, Email, EmailEvent, EmailStatus, MemberRole, Organization, OrganizationMember, Plan, PlanFeature, Subscription,
     User, Workspace,
 )
-from app.utils.rate_limit import SlidingWindowLimiter
+from app.utils.rate_limit import SlidingWindowLimiter, RedisWindowLimiter
 
 KEY = "nx_live_limitskey"
 
@@ -238,3 +238,43 @@ async def _noop():
 
 if __name__ == "__main__":
     unittest.main()
+
+
+
+class _FakePipe:
+    def __init__(self, store): self.store, self.ops = store, []
+    def incr(self, k): self.ops.append(k)
+    def expire(self, k, s): pass
+    def execute(self):
+        out = []
+        for k in self.ops:
+            self.store[k] = self.store.get(k, 0) + 1
+            out.append(self.store[k])
+        return out
+
+
+class _FakeRedis:
+    def __init__(self): self.store = {}
+    def pipeline(self): return _FakePipe(self.store)
+
+
+class _DownRedis:
+    def pipeline(self): raise ConnectionError("down")
+
+
+class RedisLimiterTests(unittest.TestCase):
+    def test_shared_counter_blocks_after_limit(self):
+        shared = _FakeRedis()
+        a = RedisWindowLimiter(2, "x", client=shared)
+        b = RedisWindowLimiter(2, "x", client=shared)  # second "worker" sharing the same Redis
+        self.assertTrue(a.allow("k", now=100.0)[0])
+        self.assertTrue(b.allow("k", now=101.0)[0])
+        ok, retry = a.allow("k", now=102.0)
+        self.assertFalse(ok)
+        self.assertGreaterEqual(retry, 1)
+        self.assertTrue(a.allow("k", now=121.0)[0])  # next window
+
+    def test_fails_open_to_local_limit_when_redis_down(self):
+        lim = RedisWindowLimiter(1, "x", client=_DownRedis())
+        self.assertTrue(lim.allow("k", now=1.0)[0])
+        self.assertFalse(lim.allow("k", now=2.0)[0])
