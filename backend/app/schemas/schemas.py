@@ -1,7 +1,7 @@
 """Pydantic schemas for Phase 1 API request and response validation."""
 
 from datetime import datetime
-from typing import List, Optional
+from typing import Any, Dict, List, Optional
 from uuid import UUID
 from pydantic import BaseModel, ConfigDict, EmailStr, Field
 

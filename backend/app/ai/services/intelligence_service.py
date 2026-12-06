@@ -157,6 +157,7 @@ class IntelligenceService:
             select(LeadIntelligence).where(LeadIntelligence.lead_id == lead_id, LeadIntelligence.workspace_id == workspace_id)
         )
         intel = existing_intel.scalar_one_or_none()
+        was_qualified = bool(intel.qualified) if intel else False
 
         if not intel:
             intel = LeadIntelligence(
@@ -181,6 +182,19 @@ class IntelligenceService:
 
         await db.commit()
         await db.refresh(intel)
+
+        # Fire LEAD_QUALIFIED automations only on the transition to qualified
+        if intel.qualified and not was_qualified:
+            from app.services.event_bus import EventBusService
+            await EventBusService.publish_safely(
+                db=db,
+                workspace_id=workspace_id,
+                event_type="LEAD_QUALIFIED",
+                entity_type="LEAD",
+                entity_id=lead_id,
+                payload={"lead_id": str(lead_id), "score": final_score, "ai_score": final_score},
+                idempotency_key=f"LEAD_QUALIFIED:{lead_id}",
+            )
         return intel
 
     async def analyze_company(

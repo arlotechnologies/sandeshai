@@ -11,6 +11,7 @@ from app.database import get_db
 from app.middleware.tenant import get_current_user_from_header, verify_workspace_access
 from app.models.models import AuditLog, Company, Lead, LeadActivity, LeadEmailStatus, LeadIntelligence, LeadStatus, LeadTag, User, lead_tag_association
 from app.schemas.schemas import BulkLeadActionRequest, LeadCreate, LeadResponse, LeadUpdate, TagResponse, CompanyResponse, LeadIntelligenceResponse, BatchLeadAnalyzeRequest, GenerateEmailDraftRequest
+from app.services.event_bus import EventBusService
 from app.ai.services.intelligence_service import IntelligenceService
 from app.ai.services.personalization_service import PersonalizationService
 from app.utils.domain import normalize_domain
@@ -42,8 +43,8 @@ async def list_leads(
     source: Optional[str] = None,
     tag_id: Optional[UUID] = None,
     email_status: Optional[str] = None,
-    sort_by: str = Query("created_at", regex="^(name|company|created_at|updated_at|status|last_contacted_at)$"),
-    sort_order: str = Query("desc", regex="^(asc|desc)$"),
+    sort_by: str = Query("created_at", pattern="^(name|company|created_at|updated_at|status|last_contacted_at)$"),
+    sort_order: str = Query("desc", pattern="^(asc|desc)$"),
     page: int = Query(1, ge=1),
     page_size: int = Query(25, ge=1, le=100),
     user: User = Depends(get_current_user_from_header),
@@ -259,6 +260,23 @@ async def create_lead(
 
     await db.commit()
     await db.refresh(lead)
+
+    # Fire LEAD_CREATED automations (never blocks or fails the request)
+    await EventBusService.publish_safely(
+        db=db,
+        workspace_id=lead.workspace_id,
+        event_type="LEAD_CREATED",
+        entity_type="LEAD",
+        entity_id=lead.id,
+        payload={
+            "lead_id": str(lead.id),
+            "email": lead.email,
+            "full_name": lead.full_name,
+            "job_title": lead.job_title,
+            "source": lead.source,
+        },
+        idempotency_key=f"LEAD_CREATED:{lead.id}",
+    )
 
     # Eager reload for response
     lead_reloaded_stmt = (

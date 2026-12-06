@@ -78,6 +78,51 @@ class GroqProvider(AIProvider):
             logger.error(f"[GroqProvider] Groq API error: {e}")
             raise ValueError(f"AI_PROVIDER_ERROR: {str(e)}") from e
 
+    async def chat_with_tools(
+        self,
+        messages: List[Dict[str, Any]],
+        tools: Optional[List[Dict[str, Any]]] = None,
+        model: Optional[str] = None,
+        temperature: float = 0.2,
+    ) -> Dict[str, Any]:
+        """One chat-completion turn with native function calling.
+
+        Returns {"content": str, "tool_calls": [{"id","name","arguments"}], "message": <assistant
+        message dict ready to append to the conversation>}.
+        """
+        if not self.is_configured():
+            raise ValueError("AI_NOT_CONFIGURED: GROQ_API_KEY is missing in server environment.")
+
+        kwargs: Dict[str, Any] = {
+            "model": model or self.default_model,
+            "messages": messages,
+            "temperature": temperature,
+        }
+        if tools:
+            kwargs["tools"] = tools
+            kwargs["tool_choice"] = "auto"
+
+        try:
+            response = await self.client.chat.completions.create(**kwargs)
+        except RateLimitError as e:
+            raise ValueError("AI_RATE_LIMITED: Groq API rate limit reached. Please try again shortly.") from e
+        except Exception as e:
+            logger.error(f"[GroqProvider] Tool-calling request failed: {e}")
+            raise ValueError(f"AI_PROVIDER_ERROR: {str(e)}") from e
+
+        msg = response.choices[0].message
+        calls = [
+            {"id": tc.id, "name": tc.function.name, "arguments": tc.function.arguments or "{}"}
+            for tc in (msg.tool_calls or [])
+        ]
+        assistant_message: Dict[str, Any] = {"role": "assistant", "content": msg.content or ""}
+        if calls:
+            assistant_message["tool_calls"] = [
+                {"id": c["id"], "type": "function", "function": {"name": c["name"], "arguments": c["arguments"]}}
+                for c in calls
+            ]
+        return {"content": (msg.content or "").strip(), "tool_calls": calls, "message": assistant_message}
+
     async def generate_json(
         self,
         prompt: str,

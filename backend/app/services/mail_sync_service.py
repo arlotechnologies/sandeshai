@@ -8,6 +8,8 @@ from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.models.models import EmailMessage, Mailbox, MailboxSync
+from app.services.bounce_parser import parse_bounce
+from app.services.email_events import apply_bounce
 from app.services.gmail_service import GmailService
 from app.services.imap_service import IMAPService
 from app.services.outlook_service import OutlookService
@@ -126,6 +128,7 @@ class MailSyncService:
                                 messages_synced_count=len(messages),
                             ))
 
+            bounces = []
             # Store / Upsert messages into Database
             for msg_dict in raw_messages:
                 prov_id = msg_dict.get("provider_message_id")
@@ -171,9 +174,14 @@ class MailSyncService:
                         has_attachments=msg_dict.get("has_attachments", False),
                         attachments=msg_dict.get("attachments", []),
                         message_date=msg_dict.get("message_date", datetime.utcnow()),
+                        message_id_header=msg_dict.get("message_id_header"),
+                        is_auto_reply=bool(msg_dict.get("is_auto_reply", False)),
                     )
                     db.add(new_msg)
                     synced_count += 1
+                    bounce = parse_bounce(new_msg.from_email, new_msg.subject, new_msg.body_text or "")
+                    if bounce:
+                        bounces.append(bounce)
 
             mailbox.last_synced_at = datetime.utcnow()
             if err_msg:
@@ -184,6 +192,13 @@ class MailSyncService:
                 mailbox.sync_error = None
 
             await db.commit()
+
+            for b in bounces:  # bounce notices from remote servers: suppress hard bounces, log the event
+                try:
+                    await apply_bounce(db, b["recipient"], b["hard"], b["diagnostic"], workspace_id=mailbox.workspace_id, source="DSN")
+                except Exception:
+                    logger.exception("Could not apply bounce notice")
+                    await db.rollback()
 
             return {
                 "status": "success" if not err_msg else "partial",

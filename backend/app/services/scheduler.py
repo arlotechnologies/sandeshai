@@ -11,6 +11,7 @@ from app.config import get_settings
 from app.models.models import (
     Campaign,
     CampaignActivity,
+    Company,
     CampaignLead,
     CampaignStatus,
     Email,
@@ -31,7 +32,7 @@ class CampaignSchedulerEngine:
     """Orchestrates periodic checking and dispatch of campaign outreach steps."""
 
     @classmethod
-    def render_template_variables(cls, template: str, lead: Lead, workspace_name: str = "Our Team") -> str:
+    def render_template_variables(cls, template: str, lead: Lead, workspace_name: str = "Our Team", company_name: Optional[str] = None) -> str:
         """Render template variables safely (e.g. {{first_name}}, {{company}})."""
         if not template:
             return ""
@@ -40,7 +41,7 @@ class CampaignSchedulerEngine:
             "{{first_name}}": lead.first_name or "there",
             "{{last_name}}": lead.last_name or "",
             "{{full_name}}": lead.full_name or lead.first_name or "there",
-            "{{company}}": lead.company_name or "your team",
+            "{{company}}": company_name or getattr(lead, "company_name", None) or "your team",
             "{{job_title}}": lead.job_title or "Leader",
             "{{workspace_name}}": workspace_name,
         }
@@ -55,205 +56,164 @@ class CampaignSchedulerEngine:
 
     @classmethod
     async def process_due_campaign_steps(cls, db: AsyncSession, workspace_id: Optional[UUID] = None) -> Dict[str, int]:
+        """Turn due campaign steps into QUEUED Email rows, in bulk.
+
+        Only enqueues: delivery is done by the bulk sender (app.services.bulk_sender), which throttles,
+        retries and survives crashes. Leads, suppression and idempotency keys are prefetched per chunk, so
+        queuing 50,000 recipients costs a handful of queries instead of several per recipient.
+        Enforces: emergency pause, mandatory suppression, mailbox daily caps (own-SMTP mode), idempotency.
         """
-        Process due campaign steps for ACTIVE campaigns.
-        Enforces: Emergency pause, mandatory suppression check, rate limits, timezone windows, idempotency.
-        """
+        settings = get_settings()
         now = datetime.utcnow()
-        queued_count = 0
-        rescheduled_count = 0
-        suppressed_count = 0
+        totals = {"queued": 0, "rescheduled": 0, "suppressed": 0}
+        chunk_size = max(1, settings.bulk_enqueue_chunk)
+        tick_cap = max(chunk_size, settings.bulk_enqueue_per_tick)
 
-        # 1. Check workspace emergency pause status
-        if workspace_id:
-            set_stmt = select(WorkspaceOutreachSettings).where(WorkspaceOutreachSettings.workspace_id == workspace_id)
-            set_res = await db.execute(set_stmt)
-            settings_obj = set_res.scalar_one_or_none()
-            if settings_obj and settings_obj.emergency_paused:
-                logger.info(f"Workspace {workspace_id} is emergency paused. Skipping outreach scheduler.")
-                return {"queued": 0, "rescheduled": 0, "suppressed": 0}
-
-        # 2. Find ACTIVE campaigns
         cmp_stmt = select(Campaign).where(Campaign.status == CampaignStatus.ACTIVE)
         if workspace_id:
             cmp_stmt = cmp_stmt.where(Campaign.workspace_id == workspace_id)
+        active_campaigns = (await db.execute(cmp_stmt)).scalars().all()
 
-        cmp_res = await db.execute(cmp_stmt)
-        active_campaigns = cmp_res.scalars().all()
-
+        paused: Dict[UUID, bool] = {}
         for campaign in active_campaigns:
-            # Check associated mailbox or fallback to round-robin active workspace mailbox
-            mailbox = None
-            if campaign.mailbox_id:
-                mb_stmt = select(Mailbox).where(Mailbox.id == campaign.mailbox_id, Mailbox.is_active == True)
-                mb_res = await db.execute(mb_stmt)
-                assigned_mb = mb_res.scalar_one_or_none()
-                if assigned_mb and assigned_mb.sent_today < assigned_mb.daily_limit:
-                    mailbox = assigned_mb
+            campaign_id = campaign.id  # read before any rollback can expire the object
+            try:
+                if campaign.workspace_id not in paused:
+                    ws = (await db.execute(select(WorkspaceOutreachSettings).where(
+                        WorkspaceOutreachSettings.workspace_id == campaign.workspace_id))).scalar_one_or_none()
+                    paused[campaign.workspace_id] = bool(ws and ws.emergency_paused)
+                if paused[campaign.workspace_id]:
+                    logger.info(f"Workspace {campaign.workspace_id} is emergency paused. Skipping campaign {campaign.id}.")
+                    continue
+                await cls._enqueue_campaign(db, campaign, now, chunk_size, tick_cap, bool(settings.bulk_smtp_host), totals)
+            except Exception:
+                await db.rollback()
+                logger.exception(f"Scheduler failed for campaign {campaign_id}; continuing with the others")
+        return totals
 
-            # Fallback to round-robin active workspace mailbox with available daily capacity
-            if not mailbox:
-                mb_stmt = (
-                    select(Mailbox)
-                    .where(
-                        Mailbox.workspace_id == campaign.workspace_id,
-                        Mailbox.is_active == True,
-                        Mailbox.sent_today < Mailbox.daily_limit,
-                    )
-                    .order_by(Mailbox.sent_today.asc())
-                )
-                mb_res = await db.execute(mb_stmt)
-                mailbox = mb_res.scalars().first()
+    @classmethod
+    async def _pick_mailbox(cls, db: AsyncSession, campaign: Campaign, relay: bool) -> Optional[Mailbox]:
+        """Campaign's mailbox, else the least-used active workspace mailbox. In relay mode the provider
+        quota governs volume, so the per-mailbox daily cap is not applied."""
+        def has_room(mb: Mailbox) -> bool:
+            return relay or (mb.sent_today or 0) < (mb.daily_limit or 0)
 
-            if not mailbox:
-                logger.info(f"No available active mailbox with remaining capacity for campaign {campaign.id}.")
-                continue
+        if campaign.mailbox_id:
+            mb = (await db.execute(select(Mailbox).where(Mailbox.id == campaign.mailbox_id, Mailbox.is_active == True))).scalar_one_or_none()
+            if mb and has_room(mb):
+                return mb
+        stmt = select(Mailbox).where(Mailbox.workspace_id == campaign.workspace_id, Mailbox.is_active == True)
+        if not relay:
+            stmt = stmt.where(Mailbox.sent_today < Mailbox.daily_limit)
+        return (await db.execute(stmt.order_by(Mailbox.sent_today.asc()))).scalars().first()
 
-            # Fetch campaign sequence steps
-            seq_stmt = (
-                select(Sequence)
-                .where(Sequence.campaign_id == campaign.id)
-                .order_by(Sequence.created_at.desc())
-            )
-            seq_res = await db.execute(seq_stmt)
-            sequence = seq_res.scalars().first()
-            if not sequence:
-                continue
+    @classmethod
+    async def _enqueue_campaign(cls, db, campaign, now, chunk_size, tick_cap, relay, totals) -> None:
+        mailbox = await cls._pick_mailbox(db, campaign, relay)
+        if not mailbox:
+            logger.info(f"No available active mailbox with remaining capacity for campaign {campaign.id}.")
+            return
+        sequence = (await db.execute(select(Sequence).where(Sequence.campaign_id == campaign.id)
+                                     .order_by(Sequence.created_at.desc()))).scalars().first()
+        if not sequence:
+            return
+        steps = (await db.execute(select(SequenceStep).where(SequenceStep.sequence_id == sequence.id)
+                                  .order_by(SequenceStep.order_index.asc()))).scalars().all()
+        if not steps:
+            return
 
-            steps_stmt = (
-                select(SequenceStep)
-                .where(SequenceStep.sequence_id == sequence.id)
-                .order_by(SequenceStep.order_index.asc())
-            )
-            steps_res = await db.execute(steps_stmt)
-            steps = steps_res.scalars().all()
-            if not steps:
-                continue
-
-            # 3. Find due CampaignLeads (next_action_at <= now AND status in ('PENDING', 'WAITING', 'ACTIVE'))
-            cleads_stmt = select(CampaignLead).where(
+        app_url = get_settings().app_url
+        processed = 0
+        while processed < tick_cap:
+            limit = chunk_size
+            if not relay:
+                limit = min(limit, (mailbox.daily_limit or 0) - (mailbox.sent_today or 0))
+                if limit <= 0:
+                    break
+            cleads = (await db.execute(select(CampaignLead).where(
                 CampaignLead.campaign_id == campaign.id,
                 CampaignLead.status.in_(["PENDING", "WAITING", "ACTIVE"]),
                 (CampaignLead.next_action_at == None) | (CampaignLead.next_action_at <= now),
-            ).limit(20)
+            ).order_by(CampaignLead.id.asc()).limit(limit))).scalars().all()
+            if not cleads:
+                break
+            processed += len(cleads)
 
-            cleads_res = await db.execute(cleads_stmt)
-            due_cleads = cleads_res.scalars().all()
+            leads = {l.id: l for l in (await db.execute(select(Lead).where(Lead.id.in_([c.lead_id for c in cleads])))).scalars()}
+            emails = {l.email.strip().lower() for l in leads.values() if l.email}
+            suppressed = set()
+            if emails:
+                suppressed = {e for (e,) in (await db.execute(select(SuppressionList.email).where(
+                    SuppressionList.workspace_id == campaign.workspace_id, SuppressionList.email.in_(emails))))}
+            cids = {l.company_id for l in leads.values() if l.company_id}
+            companies = {cid: nm for cid, nm in (await db.execute(select(Company.id, Company.name).where(Company.id.in_(cids))))} if cids else {}
+            keys = {}
+            for c in cleads:
+                idx = c.current_step - 1
+                if 0 <= idx < len(steps):
+                    keys[c.id] = f"cmp-{campaign.id}-lead-{c.lead_id}-step-{steps[idx].order_index}"
+            existing = {k for (k,) in (await db.execute(select(Email.idempotency_key).where(Email.idempotency_key.in_(list(keys.values())))))} if keys else set()
 
-            for clead in due_cleads:
-                # Fetch lead record
-                lead_stmt = select(Lead).where(Lead.id == clead.lead_id)
-                lead_res = await db.execute(lead_stmt)
-                lead = lead_res.scalar_one_or_none()
+            new_emails = []
+            for clead in cleads:
+                lead = leads.get(clead.lead_id)
                 if not lead or not lead.email:
-                    clead.status = "FAILED"
-                    clead.stop_reason = "Missing email"
+                    clead.status, clead.stop_reason = "FAILED", "Missing email"
                     continue
-
-                # 4. Mandatory Suppression List Check
-                norm_email = lead.email.strip().lower()
-                supp_stmt = select(SuppressionList).where(
-                    SuppressionList.workspace_id == campaign.workspace_id,
-                    SuppressionList.email == norm_email,
-                )
-                supp_res = await db.execute(supp_stmt)
-                if supp_res.scalar_one_or_none():
-                    clead.status = "SUPPRESSED"
-                    clead.stop_reason = "Mandatory suppression list match"
-                    clead.stopped_at = now
-                    suppressed_count += 1
-
-                    db.add(CampaignActivity(
-                        workspace_id=campaign.workspace_id,
-                        campaign_id=campaign.id,
-                        type="LEAD_SUPPRESSED",
-                        description=f"Outreach halted for {norm_email} due to suppression entry.",
-                    ))
-                    await db.commit()
+                norm = lead.email.strip().lower()
+                if norm in suppressed:
+                    clead.status, clead.stop_reason, clead.stopped_at = "SUPPRESSED", "Mandatory suppression list match", now
+                    totals["suppressed"] += 1
+                    db.add(CampaignActivity(workspace_id=campaign.workspace_id, campaign_id=campaign.id, type="LEAD_SUPPRESSED",
+                                            description=f"Outreach halted for {norm} due to suppression entry."))
                     continue
-
-                # Find target step by order index
-                current_step_idx = clead.current_step - 1
-                if current_step_idx >= len(steps):
-                    clead.status = "COMPLETED"
-                    clead.completed_at = now
-                    await db.commit()
+                idx = clead.current_step - 1
+                if idx >= len(steps):
+                    clead.status, clead.completed_at = "COMPLETED", now
                     continue
-
-                target_step = steps[current_step_idx]
-
-                # Handle Step Types
-                if target_step.step_type.value == "WAIT":
-                    # Advance to next step after delay
-                    delay_days = target_step.delay_days or target_step.delay_value or 1
+                step = steps[idx]
+                if step.step_type.value == "WAIT":
                     clead.current_step += 1
-                    clead.next_action_at = now + timedelta(days=delay_days)
+                    clead.next_action_at = now + timedelta(days=step.delay_days or step.delay_value or 1)
                     clead.status = "WAITING"
-                    await db.commit()
                     continue
+                if step.step_type.value != "EMAIL":
+                    clead.current_step += 1  # unsupported step types are skipped, never block the lead
+                    continue
+                key = keys[clead.id]
+                if key in existing:
+                    clead.current_step += 1
+                    continue
+                existing.add(key)
 
-                elif target_step.step_type.value == "EMAIL":
-                    # Generate Idempotency Key (campaign_id + lead_id + step_order)
-                    idempotency_key = f"cmp-{campaign.id}-lead-{lead.id}-step-{target_step.order_index}"
+                token = generate_unsubscribe_token(workspace_id=str(campaign.workspace_id), lead_id=str(lead.id), email=lead.email)
+                unsub_url = f"{app_url}/unsubscribe/{token}"
+                subject = cls.render_template_variables(step.subject_template or "Quick question", lead, company_name=companies.get(lead.company_id))
+                if "{{unsubscribe_url}}" in (step.body_template or ""):
+                    body = cls.render_template_variables((step.body_template or "").replace("{{unsubscribe_url}}", unsub_url), lead, company_name=companies.get(lead.company_id))
+                else:
+                    body = f"{cls.render_template_variables(step.body_template or 'Hi {{first_name}},', lead, company_name=companies.get(lead.company_id))}\n\n---\nUnsubscribe: {unsub_url}"
+                new_emails.append(Email(
+                    workspace_id=campaign.workspace_id, campaign_id=campaign.id, campaign_lead_id=clead.id, lead_id=lead.id,
+                    mailbox_id=mailbox.id, sequence_step_id=step.id, subject=subject, body=body, to_email=lead.email,
+                    from_email=mailbox.email, status=EmailStatus.QUEUED, idempotency_key=key, scheduled_at=now, queued_at=now,
+                    unsubscribe_url=unsub_url, attempt_count=0,
+                ))
+                clead.status = "QUEUED"
 
-                    # Check if email already sent with this idempotency key
-                    existing_email = await db.execute(
-                        select(Email).where(Email.idempotency_key == idempotency_key)
-                    )
-                    if existing_email.scalar_one_or_none():
-                        logger.warning(f"Idempotency hit for key {idempotency_key}. Advancing step.")
-                        clead.current_step += 1
-                        await db.commit()
-                        continue
+            db.add_all(new_emails)
+            mailbox.sent_today = (mailbox.sent_today or 0) + len(new_emails)
+            await db.commit()  # one commit per chunk: progress is durable, a crash loses at most one chunk
+            totals["queued"] += len(new_emails)
+            if len(cleads) < limit:
+                break
 
-                    # Render templates
-                    subject = cls.render_template_variables(target_step.subject_template or "Quick question", lead)
-                    body = cls.render_template_variables(target_step.body_template or "Hi {{first_name}},", lead)
-
-                    # Generate Unsubscribe Link
-                    unsub_token = generate_unsubscribe_token(
-                        workspace_id=str(campaign.workspace_id),
-                        lead_id=str(lead.id),
-                        email=lead.email,
-                    )
-                    settings = get_settings()
-                    unsub_url = f"{settings.app_url}/unsubscribe/{unsub_token}"
-
-                    # Create Email Record
-                    outbound_email = Email(
-                        workspace_id=campaign.workspace_id,
-                        campaign_id=campaign.id,
-                        campaign_lead_id=clead.id,
-                        lead_id=lead.id,
-                        mailbox_id=mailbox.id,
-                        sequence_step_id=target_step.id,
-                        subject=subject,
-                        body=body,
-                        to_email=lead.email,
-                        from_email=mailbox.email,
-                        status=EmailStatus.QUEUED,
-                        idempotency_key=idempotency_key,
-                        scheduled_at=now,
-                        queued_at=now,
-                    )
-                    db.add(outbound_email)
-
-                    # Update CampaignLead status & increment mailbox count
-                    clead.status = "QUEUED"
-                    mailbox.sent_today += 1
-
-                    await db.commit()
-                    queued_count += 1
-
-                    # Trigger Celery Worker task asynchronously
-                    try:
-                        from app.worker import send_campaign_email_task
-                        send_campaign_email_task.delay(str(outbound_email.id))
-                    except Exception as cel_err:
-                        logger.error(f"Failed to queue Celery send task: {cel_err}")
-
-        return {
-            "queued": queued_count,
-            "rescheduled": rescheduled_count,
-            "suppressed": suppressed_count,
-        }
+    @classmethod
+    async def reset_daily_mailbox_counts(cls, db: AsyncSession) -> int:
+        """Reset daily sent_today counters across all mailboxes."""
+        res = await db.execute(select(Mailbox).where(Mailbox.sent_today > 0))
+        mailboxes = res.scalars().all()
+        for mb in mailboxes:
+            mb.sent_today = 0
+        await db.commit()
+        return len(mailboxes)

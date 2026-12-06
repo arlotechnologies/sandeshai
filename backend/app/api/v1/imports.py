@@ -19,6 +19,7 @@ from app.schemas.schemas import (
     CSVImportPreviewResponse,
     LeadImportHistoryResponse,
 )
+from app.services.event_bus import EventBusService
 from app.utils.domain import normalize_domain
 
 router = APIRouter(prefix="/leads/import", tags=["CSV Import"])
@@ -96,6 +97,7 @@ async def execute_csv_import(
     field_map = {m.app_field: m.csv_header for m in body.mappings if m.app_field != "ignore"}
 
     created_count = 0
+    created_lead_events: list = []
     updated_count = 0
     skipped_count = 0
     error_count = 0
@@ -214,6 +216,7 @@ async def execute_csv_import(
                 )
                 db.add(new_lead)
                 await db.flush()
+                created_lead_events.append(new_lead)
 
                 if email_val:
                     email_to_lead[email_val] = new_lead
@@ -257,6 +260,19 @@ async def execute_csv_import(
         db.add(audit)
 
         await db.commit()
+
+        # Fire LEAD_CREATED automations for imported leads (capped; never fails the import)
+        for imported in created_lead_events[:500]:
+            await EventBusService.publish_safely(
+                db=db,
+                workspace_id=body.workspace_id,
+                event_type="LEAD_CREATED",
+                entity_type="LEAD",
+                entity_id=imported.id,
+                payload={"lead_id": str(imported.id), "email": imported.email, "full_name": imported.full_name,
+                         "job_title": imported.job_title, "source": "CSV"},
+                idempotency_key=f"LEAD_CREATED:{imported.id}",
+            )
 
         return CSVImportExecutionResponse(
             import_id=import_rec.id,

@@ -21,6 +21,17 @@ def hash_api_key(raw_key: str) -> str:
     return hashlib.sha256(raw_key.strip().encode("utf-8")).hexdigest()
 
 
+_limiters = {}
+
+
+def _limiter(limit: int):
+    from app.utils.rate_limit import SlidingWindowLimiter
+
+    if limit not in _limiters:
+        _limiters[limit] = SlidingWindowLimiter(limit)
+    return _limiters[limit]
+
+
 class APIKeyContext:
     """Validated API Key Context object containing tenant workspace and granted scopes."""
 
@@ -80,6 +91,14 @@ async def verify_api_key(
             status_code=status.HTTP_403_FORBIDDEN,
             detail=f"API Key lacks required scope permission: '{required_scope}'.",
         )
+
+    # Per-key rate limit (after auth so unauthenticated noise can't burn a real key's budget)
+    from app.config import get_settings
+
+    allowed, retry_after = _limiter(get_settings().api_rate_per_minute).allow(str(api_key_obj.id))
+    if not allowed:
+        raise HTTPException(status_code=status.HTTP_429_TOO_MANY_REQUESTS, detail="Rate limit exceeded for this API key.",
+                            headers={"Retry-After": str(retry_after)})
 
     # Update last_used_at timestamp
     api_key_obj.last_used_at = datetime.utcnow()

@@ -309,14 +309,34 @@ async def start_campaign(
     ))
     await db.commit()
 
-    # Trigger periodic scheduler run immediately
+    # Kick the scheduler now if a broker is up (never block the request on a dead broker); otherwise the
+    # periodic scheduler / inline worker picks the campaign up within seconds.
     try:
-        from app.worker import run_campaign_scheduler_task
-        run_campaign_scheduler_task.delay()
+        from app.services.event_bus import _broker_reachable
+        if _broker_reachable():
+            from app.worker import run_campaign_scheduler_task
+            run_campaign_scheduler_task.apply_async(retry=False, ignore_result=True)
     except Exception:
         pass
 
     return {"status": "ACTIVE", "message": "Campaign launched successfully"}
+
+
+@router.get("/{campaign_id}/send-progress")
+async def campaign_send_progress(
+    campaign_id: UUID,
+    db: AsyncSession = Depends(get_db),
+    user: User = Depends(get_current_user_from_header),
+):
+    """Live delivery progress for a (possibly very large) send: queued / sending / sent / bounced / failed."""
+    campaign = (await db.execute(select(Campaign).where(Campaign.id == campaign_id))).scalar_one_or_none()
+    if not campaign:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Campaign not found")
+    await verify_workspace_access(workspace_id=campaign.workspace_id, user=user, db=db)
+    from app.services.bulk_sender import queue_stats
+    stats = await queue_stats(db, campaign.workspace_id, campaign.id)
+    stats["campaign_status"] = campaign.status.value
+    return stats
 
 
 @router.post("/{campaign_id}/pause")

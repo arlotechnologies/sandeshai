@@ -19,6 +19,15 @@ from sqlalchemy import (
     Text,
 )
 from sqlalchemy.dialects.postgresql import UUID
+from sqlalchemy.ext.compiler import compiles
+
+
+@compiles(UUID, "sqlite")
+def _compile_uuid_for_sqlite(type_, compiler, **kw):
+    # "UUID" would get NUMERIC affinity in SQLite, which silently turns hex ids that look like numbers
+    # (all digits, or digits with one 'e') into floats. CHAR(32) keeps them as text.
+    return "CHAR(32)"
+
 from sqlalchemy.orm import Mapped, mapped_column, relationship
 from app.database import Base
 
@@ -69,6 +78,7 @@ class StepType(str, enum.Enum):
 
 class EmailStatus(str, enum.Enum):
     QUEUED = "QUEUED"
+    SENDING = "SENDING"  # claimed by a send worker; recovered to QUEUED if the worker dies
     SENT = "SENT"
     DELIVERED = "DELIVERED"
     BOUNCED = "BOUNCED"
@@ -624,8 +634,9 @@ class Email(Base):
     workspace_id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), ForeignKey("workspaces.id", ondelete="CASCADE"), nullable=False, index=True)
     campaign_id: Mapped[Optional[uuid.UUID]] = mapped_column(UUID(as_uuid=True), ForeignKey("campaigns.id", ondelete="SET NULL"), index=True)
     campaign_lead_id: Mapped[Optional[uuid.UUID]] = mapped_column(UUID(as_uuid=True), ForeignKey("campaign_leads.id", ondelete="SET NULL"))
-    lead_id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), ForeignKey("leads.id", ondelete="CASCADE"), nullable=False, index=True)
-    mailbox_id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), ForeignKey("mailboxes.id", ondelete="CASCADE"), nullable=False)
+    # Transactional API mail (OTP, password reset...) has no CRM lead and may send from a domain identity without a mailbox.
+    lead_id: Mapped[Optional[uuid.UUID]] = mapped_column(UUID(as_uuid=True), ForeignKey("leads.id", ondelete="CASCADE"), index=True)
+    mailbox_id: Mapped[Optional[uuid.UUID]] = mapped_column(UUID(as_uuid=True), ForeignKey("mailboxes.id", ondelete="CASCADE"))
     sequence_step_id: Mapped[Optional[uuid.UUID]] = mapped_column(UUID(as_uuid=True), ForeignKey("sequence_steps.id", ondelete="SET NULL"))
     subject: Mapped[str] = mapped_column(String(512), nullable=False)
     body: Mapped[str] = mapped_column(Text, nullable=False)
@@ -643,6 +654,100 @@ class Email(Base):
     failure_code: Mapped[Optional[str]] = mapped_column(String(100))
     failure_message: Mapped[Optional[str]] = mapped_column(Text)
     attempt_count: Mapped[int] = mapped_column(Integer, default=0)
+    body_html: Mapped[Optional[str]] = mapped_column(Text)
+    unsubscribe_url: Mapped[Optional[str]] = mapped_column(Text)
+    next_retry_at: Mapped[Optional[datetime]] = mapped_column(DateTime, index=True)
+    from_name: Mapped[Optional[str]] = mapped_column(String(255))
+    reply_to: Mapped[Optional[str]] = mapped_column(String(255))
+    priority: Mapped[Optional[int]] = mapped_column(Integer, default=0, index=True)  # higher is sent first; transactional = 10
+    category: Mapped[Optional[str]] = mapped_column(String(30), default="campaign")  # campaign | transactional
+    track_opens: Mapped[Optional[bool]] = mapped_column(Boolean, default=False)
+    track_clicks: Mapped[Optional[bool]] = mapped_column(Boolean, default=False)
+    open_count: Mapped[Optional[int]] = mapped_column(Integer, default=0)
+    click_count: Mapped[Optional[int]] = mapped_column(Integer, default=0)
+    opened_at: Mapped[Optional[datetime]] = mapped_column(DateTime)
+    clicked_at: Mapped[Optional[datetime]] = mapped_column(DateTime)
+    in_reply_to: Mapped[Optional[str]] = mapped_column(String(512))   # Message-ID of the mail being answered (threading)
+    references: Mapped[Optional[str]] = mapped_column(Text)
+    created_at: Mapped[datetime] = mapped_column(DateTime, default=datetime.utcnow)
+    updated_at: Mapped[datetime] = mapped_column(DateTime, default=datetime.utcnow, onupdate=datetime.utcnow)
+
+
+class AgentPolicy(Base):
+    """Per-workspace rules for the AI reply agent."""
+    __tablename__ = "agent_policies"
+
+    id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), primary_key=True, default=uuid.uuid4)
+    workspace_id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), ForeignKey("workspaces.id", ondelete="CASCADE"), nullable=False, unique=True, index=True)
+    mode: Mapped[str] = mapped_column(String(20), default="APPROVAL")  # OFF | APPROVAL (human sends) | AUTO (safe intents only)
+    auto_intents: Mapped[list] = mapped_column(JSON, default=lambda: ["MEETING_REQUEST", "GENERAL_QUESTION", "INTERESTED"])
+    min_confidence: Mapped[float] = mapped_column(Float, default=0.8)
+    max_auto_per_day: Mapped[int] = mapped_column(Integer, default=50)
+    always_escalate_keywords: Mapped[list] = mapped_column(JSON, default=lambda: ["pricing", "price", "contract", "legal", "lawyer", "refund", "cancel", "complaint", "gdpr", "discount"])
+    company_context: Mapped[Optional[str]] = mapped_column(Text)  # what we sell, FAQs, booking link: the only facts the agent may use
+    tone: Mapped[Optional[str]] = mapped_column(String(100), default="professional, warm and concise")
+    created_at: Mapped[datetime] = mapped_column(DateTime, default=datetime.utcnow)
+    updated_at: Mapped[datetime] = mapped_column(DateTime, default=datetime.utcnow, onupdate=datetime.utcnow)
+
+
+class ReplyDraft(Base):
+    """A reply the agent wrote to an inbound message, and what happened to it."""
+    __tablename__ = "reply_drafts"
+
+    id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), primary_key=True, default=uuid.uuid4)
+    workspace_id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), ForeignKey("workspaces.id", ondelete="CASCADE"), nullable=False, index=True)
+    email_message_id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), ForeignKey("email_messages.id", ondelete="CASCADE"), nullable=False, unique=True)
+    lead_id: Mapped[Optional[uuid.UUID]] = mapped_column(UUID(as_uuid=True), ForeignKey("leads.id", ondelete="SET NULL"), index=True)
+    mailbox_id: Mapped[Optional[uuid.UUID]] = mapped_column(UUID(as_uuid=True), ForeignKey("mailboxes.id", ondelete="SET NULL"))
+    to_email: Mapped[str] = mapped_column(String(255), nullable=False)
+    subject: Mapped[str] = mapped_column(String(512), nullable=False)
+    body: Mapped[str] = mapped_column(Text, nullable=False)
+    intent: Mapped[Optional[str]] = mapped_column(String(50))
+    confidence: Mapped[float] = mapped_column(Float, default=0.0)
+    generated_by: Mapped[Optional[str]] = mapped_column(String(100))  # model name, or "template" when AI was unavailable
+    # PENDING_APPROVAL | SENT | FAILED | REJECTED | SKIPPED
+    status: Mapped[str] = mapped_column(String(30), default="PENDING_APPROVAL", index=True)
+    reason: Mapped[Optional[str]] = mapped_column(Text)  # why it needs a human, or why it was skipped
+    auto_sent: Mapped[bool] = mapped_column(Boolean, default=False)
+    sent_email_id: Mapped[Optional[uuid.UUID]] = mapped_column(UUID(as_uuid=True))
+    decided_by: Mapped[Optional[uuid.UUID]] = mapped_column(UUID(as_uuid=True))
+    decided_at: Mapped[Optional[datetime]] = mapped_column(DateTime)
+    created_at: Mapped[datetime] = mapped_column(DateTime, default=datetime.utcnow, index=True)
+
+
+class EmailEvent(Base):
+    """Delivery/engagement log for one email: email.sent, email.delivered, email.bounced, email.complained,
+    email.failed, email.opened, email.clicked. Also the source for customer webhooks."""
+    __tablename__ = "email_events"
+
+    id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), primary_key=True, default=uuid.uuid4)
+    workspace_id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), ForeignKey("workspaces.id", ondelete="CASCADE"), nullable=False, index=True)
+    email_id: Mapped[Optional[uuid.UUID]] = mapped_column(UUID(as_uuid=True), ForeignKey("emails.id", ondelete="CASCADE"), index=True)
+    type: Mapped[str] = mapped_column(String(50), nullable=False, index=True)
+    data: Mapped[dict] = mapped_column(JSON, default=dict)
+    created_at: Mapped[datetime] = mapped_column(DateTime, default=datetime.utcnow, index=True)
+
+
+class SendingDomain(Base):
+    """A customer-owned domain used as a sender identity. DKIM keys are generated per domain; the private key
+    never leaves the server (stored encrypted)."""
+    __tablename__ = "sending_domains"
+
+    id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), primary_key=True, default=uuid.uuid4)
+    workspace_id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), ForeignKey("workspaces.id", ondelete="CASCADE"), nullable=False, index=True)
+    name: Mapped[str] = mapped_column(String(255), nullable=False, unique=True, index=True)  # a domain belongs to exactly one workspace
+    status: Mapped[str] = mapped_column(String(20), default="PENDING", index=True)  # PENDING | VERIFIED | FAILED
+    dkim_selector: Mapped[str] = mapped_column(String(63), nullable=False)
+    dkim_public_key: Mapped[str] = mapped_column(Text, nullable=False)  # base64 DER, goes into the DNS record
+    dkim_private_key_encrypted: Mapped[str] = mapped_column(Text, nullable=False)
+    spf_verified: Mapped[bool] = mapped_column(Boolean, default=False)
+    dkim_verified: Mapped[bool] = mapped_column(Boolean, default=False)
+    dmarc_verified: Mapped[bool] = mapped_column(Boolean, default=False)
+    daily_limit: Mapped[Optional[int]] = mapped_column(Integer)
+    transport: Mapped[Optional[str]] = mapped_column(String(10), default="relay")  # relay | direct (own engine)
+    warmup_started_at: Mapped[Optional[datetime]] = mapped_column(DateTime)  # set => daily volume follows the warm-up curve
+    last_checked_at: Mapped[Optional[datetime]] = mapped_column(DateTime)
+    verified_at: Mapped[Optional[datetime]] = mapped_column(DateTime)
     created_at: Mapped[datetime] = mapped_column(DateTime, default=datetime.utcnow)
     updated_at: Mapped[datetime] = mapped_column(DateTime, default=datetime.utcnow, onupdate=datetime.utcnow)
 
@@ -873,6 +978,11 @@ class WebhookDelivery(Base):
     last_attempt_at: Mapped[Optional[datetime]] = mapped_column(DateTime)
     next_retry_at: Mapped[Optional[datetime]] = mapped_column(DateTime)
     created_at: Mapped[datetime] = mapped_column(DateTime, default=datetime.utcnow)
+    # Email-event deliveries carry their own payload (the Event row above is for automation events)
+    event_type: Mapped[Optional[str]] = mapped_column(String(50))
+    payload: Mapped[Optional[dict]] = mapped_column(JSON)
+    email_event_id: Mapped[Optional[uuid.UUID]] = mapped_column(UUID(as_uuid=True), index=True)
+    last_error: Mapped[Optional[str]] = mapped_column(Text)
 
 
 class APIKey(Base):
@@ -1214,6 +1324,8 @@ class EmailMessage(Base):
     has_attachments: Mapped[bool] = mapped_column(Boolean, default=False)
     attachments: Mapped[list] = mapped_column(JSON, default=list) # [{filename, size, content_type, url}]
     message_date: Mapped[datetime] = mapped_column(DateTime, default=datetime.utcnow, index=True)
+    message_id_header: Mapped[Optional[str]] = mapped_column(String(512))  # RFC 5322 Message-ID, for threading replies
+    is_auto_reply: Mapped[Optional[bool]] = mapped_column(Boolean, default=False)  # Auto-Submitted / bulk / vacation responders
     created_at: Mapped[datetime] = mapped_column(DateTime, default=datetime.utcnow)
     updated_at: Mapped[datetime] = mapped_column(DateTime, default=datetime.utcnow, onupdate=datetime.utcnow)
 

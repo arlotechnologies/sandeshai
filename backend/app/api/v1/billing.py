@@ -240,19 +240,69 @@ async def resume_subscription(
     return {"message": "Subscription resumed successfully."}
 
 
+async def apply_stripe_event(db: AsyncSession, event_type: str, obj: dict) -> Optional[UUID]:
+    """Mirror Stripe subscription state into our subscriptions table. Returns the organization it applied to."""
+    meta = obj.get("metadata") or {}
+    org_raw = meta.get("organization_id") or obj.get("client_reference_id")
+    sub_id = obj.get("subscription") if event_type.startswith("checkout.") else obj.get("id")
+    if event_type.startswith("invoice."):
+        sub_id = obj.get("subscription")
+    sub = None
+    if sub_id:
+        sub = (await db.execute(select(Subscription).where(Subscription.provider_subscription_id == sub_id))).scalar_one_or_none()
+    if sub is None and org_raw:
+        sub = (await db.execute(select(Subscription).where(Subscription.organization_id == UUID(org_raw)))).scalar_one_or_none()
+
+    if event_type == "checkout.session.completed" and org_raw:
+        plan = (await db.execute(select(Plan).where(Plan.code == (meta.get("plan_code") or "").upper()))).scalar_one_or_none()
+        if plan is None:
+            return None
+        now = datetime.datetime.utcnow()
+        if sub is None:
+            sub = Subscription(organization_id=UUID(org_raw), plan_id=plan.id, provider="stripe")
+            db.add(sub)
+        sub.plan_id, sub.provider, sub.status = plan.id, "stripe", "ACTIVE"
+        sub.provider_customer_id, sub.provider_subscription_id = obj.get("customer"), obj.get("subscription")
+        sub.billing_interval = meta.get("interval") or "monthly"
+        sub.current_period_start, sub.cancel_at_period_end = now, False
+        return sub.organization_id
+    if sub is None:
+        return None
+    if event_type == "customer.subscription.updated":
+        status_map = {"active": "ACTIVE", "trialing": "TRIALING", "past_due": "PAST_DUE", "canceled": "CANCELLED", "unpaid": "PAST_DUE", "incomplete": "INCOMPLETE"}
+        sub.status = status_map.get(obj.get("status"), sub.status)
+        sub.cancel_at_period_end = bool(obj.get("cancel_at_period_end"))
+        if obj.get("current_period_end"):
+            sub.current_period_end = datetime.datetime.utcfromtimestamp(obj["current_period_end"])
+    elif event_type == "customer.subscription.deleted":
+        sub.status, sub.cancelled_at = "CANCELLED", datetime.datetime.utcnow()
+    elif event_type == "invoice.payment_failed":
+        sub.status = "PAST_DUE"
+    elif event_type == "invoice.paid" and sub.status == "PAST_DUE":
+        sub.status = "ACTIVE"
+    return sub.organization_id
+
+
 @router.post("/webhooks/{provider}")
 async def receive_billing_webhook(
     provider: str,
     request: Request,
     signature: str = Header(None, alias="X-Webhook-Signature"),
+    stripe_signature: str = Header(None, alias="Stripe-Signature"),
     db: AsyncSession = Depends(get_db),
 ):
-    """Payment provider webhook receiver with HMAC signature verification & event idempotency."""
+    """Payment provider webhook receiver: verified signature, idempotent by event id."""
+    from app.config import get_settings
+
+    cfg = get_settings()
     body_bytes = await request.body()
     adapter = get_billing_adapter()
+    is_stripe = cfg.billing_provider.lower() == "stripe"
 
-    # Signature verification
-    if signature and not adapter.verify_webhook_signature(body_bytes, signature, "test_secret"):
+    if is_stripe:  # real money: the signature is mandatory and checked against the configured secret
+        if not cfg.stripe_webhook_secret or not adapter.verify_webhook_signature(body_bytes, stripe_signature or "", cfg.stripe_webhook_secret):
+            raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="Invalid webhook signature")
+    elif signature and not adapter.verify_webhook_signature(body_bytes, signature, "test_secret"):
         raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="Invalid webhook signature")
 
     try:
@@ -263,19 +313,16 @@ async def receive_billing_webhook(
     event_id = payload.get("id") or f"evt_{datetime.datetime.utcnow().timestamp()}"
     event_type = payload.get("type", "checkout.session.completed")
 
-    # Idempotency check in billing_events table
-    evt_stmt = select(BillingEvent).where(BillingEvent.provider_event_id == event_id)
-    evt_res = await db.execute(evt_stmt)
+    evt_res = await db.execute(select(BillingEvent).where(BillingEvent.provider_event_id == event_id))
     if evt_res.scalar_one_or_none():
         return {"status": "IGNORED", "reason": "DUPLICATE_EVENT"}
 
-    billing_evt = BillingEvent(
-        provider=provider,
-        provider_event_id=event_id,
-        event_type=event_type,
-        status="PROCESSED",
-    )
-    db.add(billing_evt)
+    org_id = None
+    if is_stripe:
+        org_id = await apply_stripe_event(db, event_type, (payload.get("data") or {}).get("object") or {})
+
+    db.add(BillingEvent(provider=provider, provider_event_id=event_id, organization_id=org_id, event_type=event_type,
+                        status="PROCESSED" if (org_id or not is_stripe) else "IGNORED"))
     await db.commit()
 
     return {"status": "PROCESSED", "event_id": event_id}

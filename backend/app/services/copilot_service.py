@@ -27,18 +27,51 @@ class CopilotService:
         prompt: str,
         entity_type: Optional[str] = None,
         entity_id: Optional[str] = None,
+        user_id: Optional[UUID] = None,
+        history: Optional[List[Dict[str, str]]] = None,
     ) -> Dict[str, Any]:
-        """Execute intent classification, authorized tool queries, and Groq-synthesized AI response."""
+        """Answer a Copilot question.
+
+        Uses the tool-calling agent when Groq is configured; falls back to the deterministic
+        keyword router if it is not, or if the agent errors out.
+        """
         lowered = prompt.lower().strip()
 
-        # 1. Security Guard Against Secret Lookups & Unsafe Bulk Actions
+        # Security guard against secret lookups & unsafe bulk actions (applies to both paths)
         for forbidden in FORBIDDEN_KEYWORDS:
             if forbidden in lowered:
                 return {
                     "role": "assistant",
                     "content": f"Security Notice: Action containing '{forbidden}' is restricted. High-risk operations (credential lookups, bulk deletions, billing edits) cannot be executed autonomously.",
                     "tool_calls": [],
+                    "pending_actions": [],
                 }
+
+        provider = GroqProvider()
+        if provider.is_configured() and user_id:
+            try:
+                from app.services.copilot_agent import run_agent
+
+                # The agent may touch the session; isolate so a failure can't poison the fallback path.
+                return await run_agent(db, provider, workspace_id, user_id, prompt, history)
+            except Exception as exc:
+                logger.warning(f"[Copilot] Agent failed ({exc}); using deterministic fallback.")
+                await db.rollback()
+
+        resp = await CopilotService._deterministic_answer(db, workspace_id, prompt, lowered, provider)
+        resp.setdefault("pending_actions", [])
+        resp["mode"] = "fallback"
+        return resp
+
+    @staticmethod
+    async def _deterministic_answer(
+        db: AsyncSession,
+        workspace_id: UUID,
+        prompt: str,
+        lowered: str,
+        provider: "GroqProvider",
+    ) -> Dict[str, Any]:
+        """Keyword-routed answers used when the AI agent is unavailable."""
 
         tool_used = "workspace_summary"
         result_data: Any = None
@@ -188,7 +221,6 @@ class CopilotService:
             result_data = {"total_leads": total_leads, "total_campaigns": total_camps, "total_emails": total_inbox}
 
         # 3. Optional Groq Synthesis if GROQ_API_KEY is active
-        provider = GroqProvider()
         if provider.is_configured():
             try:
                 system_prompt = (

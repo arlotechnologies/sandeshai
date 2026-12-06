@@ -1,11 +1,22 @@
 """Nexsas AI Outreach Platform — FastAPI Main Entrypoint."""
 
+# Use the operating system's certificate store for outbound HTTPS (Groq, Gmail, webhooks...).
+# Fixes CERTIFICATE_VERIFY_FAILED behind corporate proxies / antivirus TLS inspection while keeping
+# full certificate verification on. Optional: silently skipped when truststore isn't installed.
+try:
+    import truststore
+
+    truststore.inject_into_ssl()
+except Exception:  # pragma: no cover
+    pass
+
+import logging
 from contextlib import asynccontextmanager
 from fastapi import FastAPI, Request
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import JSONResponse
 from app.config import get_settings
-from app.database import engine, Base
+from app.database import engine, Base, sync_schema
 
 # Phase 1 routers
 from app.api.v1.health import router as health_router
@@ -43,6 +54,12 @@ from app.api.v1.webhooks import router as webhooks_router
 from app.api.v1.api_keys import router as api_keys_router
 from app.api.v1.integrations import router as integrations_router
 from app.api.v1.public_api import router as public_api_router
+from app.api.v1.domains import router as domains_router
+from app.api.v1.transactional import router as transactional_router
+from app.api.v1.tracking import router as tracking_router
+from app.api.v1.agent import router as agent_router
+from app.api.v1.email_logs import router as email_logs_router
+from app.api.v1.inbound_events import router as inbound_events_router
 # Phase 7 routers & Security
 from app.middleware.security_headers import SecurityHeadersMiddleware
 from app.api.v1.members import router as members_router
@@ -61,8 +78,36 @@ async def lifespan(app: FastAPI):
     """Startup & Shutdown lifecycle events."""
     validate_production_secrets(settings)
     async with engine.begin() as conn:
-        await conn.run_sync(Base.metadata.create_all)
-    yield
+        added = await sync_schema(conn)
+        if added:
+            logging.getLogger(__name__).warning(f"Schema sync added columns: {added}")
+    try:  # make sure FREE/STARTER/PRO/BUSINESS plans exist so quotas apply from the first request
+        from app.api.v1.plans import seed_default_plans_if_empty
+        from app.database import AsyncSessionLocal
+        async with AsyncSessionLocal() as seed_db:
+            await seed_default_plans_if_empty(seed_db)
+    except Exception:
+        logging.getLogger(__name__).exception("Could not seed default plans")
+    inline_task = None
+    if settings.bulk_inline_worker:
+        import asyncio
+        from app.services.bulk_sender import inline_worker_loop
+        inline_task = asyncio.create_task(inline_worker_loop())
+    smtp_controller = None
+    if settings.inbound_smtp_host and settings.direct_enabled:
+        try:
+            from app.database import AsyncSessionLocal
+            from app.inbound_smtp import start_inbound_smtp
+            smtp_controller = start_inbound_smtp(AsyncSessionLocal, settings.inbound_smtp_host, settings.inbound_smtp_port)
+        except Exception:
+            logging.getLogger(__name__).exception("Could not start the inbound bounce receiver")
+    try:
+        yield
+    finally:
+        if inline_task:
+            inline_task.cancel()
+        if smtp_controller:
+            smtp_controller.stop()
 
 
 app = FastAPI(
@@ -76,10 +121,12 @@ app = FastAPI(
 # Production Security Headers Middleware
 app.add_middleware(SecurityHeadersMiddleware)
 
-# Dynamic CORS middleware configuration
-cors_origins = [o.strip() for o in settings.allowed_cors_origins.split(",") if o.strip()]
-if settings.debug or "*" in cors_origins:
-    cors_origins = ["*"]
+# Dynamic CORS middleware configuration (never pair wildcard '*' with allow_credentials=True)
+cors_origins = [o.strip() for o in settings.allowed_cors_origins.split(",") if o.strip() and o.strip() != "*"]
+if settings.debug or not cors_origins:
+    for dev_origin in [settings.app_url, "http://localhost:3000", "http://127.0.0.1:3000"]:
+        if dev_origin and dev_origin not in cors_origins:
+            cors_origins.append(dev_origin)
 
 app.add_middleware(
     CORSMiddleware,
@@ -140,6 +187,12 @@ app.include_router(webhooks_router, prefix="/api/v1")
 app.include_router(api_keys_router, prefix="/api/v1")
 app.include_router(integrations_router, prefix="/api/v1")
 app.include_router(public_api_router, prefix="/api/v1")
+app.include_router(domains_router, prefix="/api/v1")
+app.include_router(transactional_router, prefix="/api/v1")
+app.include_router(tracking_router, prefix="/api/v1")
+app.include_router(agent_router, prefix="/api/v1")
+app.include_router(email_logs_router, prefix="/api/v1")
+app.include_router(inbound_events_router, prefix="/api/v1")
 
 # Phase 9 routers — Monetization & Billing
 from app.api.v1.plans import router as plans_router

@@ -209,7 +209,50 @@ JSON OUTPUT ONLY:"""
 
         await db.commit()
         await db.refresh(analysis)
+        await cls._publish_reply_events(db, msg, analysis)
+        from app.services import reply_agent
+
+        await reply_agent.handle_safely(db, msg.id)  # stop follow-ups, honour opt-outs, draft or send the reply
         return analysis
+
+    @classmethod
+    async def _publish_reply_events(cls, db: AsyncSession, msg: EmailMessage, analysis: EmailAnalysis) -> None:
+        """Fire INTERESTED_REPLY / MEETING_REPLY automation triggers for a classified inbound email."""
+        wants_meeting = bool(analysis.meeting_requested) or analysis.priority == "MEETING_REQUEST"
+        interested = bool(analysis.positive_reply) or analysis.intent == "INTERESTED" or analysis.priority == "INTERESTED"
+        if not (wants_meeting or interested):
+            return
+        from app.services.event_bus import EventBusService
+
+        lead = None
+        if msg.from_email:
+            lead = (
+                await db.execute(
+                    select(Lead).where(Lead.workspace_id == msg.workspace_id, Lead.email == msg.from_email).limit(1)
+                )
+            ).scalar_one_or_none()
+        payload = {
+            "email_id": str(msg.id),
+            "from_email": msg.from_email,
+            "subject": msg.subject,
+            "intent": analysis.intent,
+            "priority": analysis.priority,
+            "sentiment": analysis.sentiment,
+            "summary": analysis.short_summary,
+        }
+        if lead:
+            payload["lead_id"] = str(lead.id)
+        for event_type, fires in (("MEETING_REPLY", wants_meeting), ("INTERESTED_REPLY", interested)):
+            if fires:
+                await EventBusService.publish_safely(
+                    db=db,
+                    workspace_id=msg.workspace_id,
+                    event_type=event_type,
+                    entity_type="LEAD" if lead else "EMAIL",
+                    entity_id=lead.id if lead else msg.id,
+                    payload=payload,
+                    idempotency_key=f"{event_type}:{msg.id}",
+                )
 
     @classmethod
     async def _invoke_groq_analysis(cls, from_name: str, from_email: str, subject: str, body: str) -> Optional[Dict[str, Any]]:

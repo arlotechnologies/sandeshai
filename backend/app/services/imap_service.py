@@ -237,7 +237,15 @@ class IMAPService:
             is_read = "\\Seen" in flags_str
             is_starred = "\\Flagged" in flags_str
 
+            auto_hdr = (msg.get("Auto-Submitted", "") or "").lower()
+            is_auto_reply = bool(
+                (auto_hdr and auto_hdr != "no")
+                or (msg.get("Precedence", "") or "").lower() in ("bulk", "junk", "auto_reply", "list")
+                or msg.get("X-Autoreply") or msg.get("X-Autorespond") or msg.get("List-Id")
+            )
             return {
+                "message_id_header": str(msg_id)[:512] if msg.get("Message-ID") else None,
+                "is_auto_reply": is_auto_reply,
                 "provider_message_id": uid_str,
                 "thread_id": thread_id,
                 "from_email": from_email,

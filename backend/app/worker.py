@@ -7,8 +7,8 @@ from uuid import UUID
 from celery import Celery
 from sqlalchemy import select
 from app.config import get_settings
-from app.database import AsyncSessionLocal
-from app.models.models import Campaign, CampaignActivity, CampaignLead, Email, EmailStatus, Mailbox
+from app.database import task_session
+from app.models.models import Campaign, CampaignActivity, CampaignLead, Email, EmailStatus, Event, Mailbox, WebhookDelivery, WebhookEndpoint
 from app.services.smtp_service import SMTPService
 
 logger = logging.getLogger(__name__)
@@ -39,107 +39,52 @@ celery_app.conf.update(
             "task": "tasks.run_campaign_scheduler",
             "schedule": 60.0, # 1 minute
         },
+        "webhook-dispatch": {
+            "task": "tasks.dispatch_webhooks",
+            "schedule": 15.0,
+        },
+        "bulk-send-cycle": {
+            "task": "tasks.run_send_cycle",
+            "schedule": float(settings.bulk_cycle_seconds),
+        },
+        "reset-daily-mailbox-limits": {
+            "task": "tasks.reset_daily_mailbox_limits",
+            "schedule": 86400.0, # 24 hours
+        },
     },
 )
 
 
 async def execute_email_send_async(email_id: str) -> dict:
-    """Async task executor for sending campaign email via SMTP or Mailpit."""
-    async with AsyncSessionLocal() as db:
-        stmt = select(Email).where(Email.id == UUID(email_id))
-        res = await db.execute(stmt)
-        email_obj = res.scalar_one_or_none()
-
-        if not email_obj:
-            logger.error(f"Email record {email_id} not found.")
-            return {"status": "error", "message": "Email not found"}
-
-        # Idempotency Check: Don't resend if already sent
-        if email_obj.status == EmailStatus.SENT:
-            logger.info(f"Email {email_id} already sent. Skipping duplicate delivery.")
-            return {"status": "already_sent", "email_id": email_id}
-
-        mb_stmt = select(Mailbox).where(Mailbox.id == email_obj.mailbox_id)
-        mb_res = await db.execute(mb_stmt)
-        mailbox = mb_res.scalar_one_or_none()
-        if not mailbox:
-            email_obj.status = EmailStatus.FAILED
-            email_obj.failure_message = "Mailbox not found"
-            await db.commit()
-            return {"status": "error", "message": "Mailbox not found"}
-
-        email_obj.status = EmailStatus.SENDING
-        email_obj.attempt_count += 1
-        await db.commit()
-
-        # Send via SMTP Service (Mailpit in dev mode, authenticated SMTP in production)
-        success, message_id, err_msg = SMTPService.send_email(
-            from_email=mailbox.email,
-            from_name=mailbox.from_name,
-            to_email=email_obj.to_email,
-            subject=email_obj.subject,
-            body_text=email_obj.body,
-            smtp_host=mailbox.smtp_host,
-            smtp_port=mailbox.smtp_port,
-            username=mailbox.username or mailbox.email,
-            encrypted_password=mailbox.encrypted_password or "",
-            encryption=mailbox.smtp_encryption or "TLS",
-        )
-
-        now = datetime.utcnow()
-        if success:
-            email_obj.status = EmailStatus.SENT
-            email_obj.sent_at = now
-            email_obj.message_id = message_id
-
-            # Update Campaign stats
-            if email_obj.campaign_id:
-                cmp_stmt = select(Campaign).where(Campaign.id == email_obj.campaign_id)
-                cmp_res = await db.execute(cmp_stmt)
-                campaign = cmp_res.scalar_one_or_none()
-                if campaign:
-                    campaign.sent_count += 1
-
-                    db.add(CampaignActivity(
-                        workspace_id=campaign.workspace_id,
-                        campaign_id=campaign.id,
-                        type="EMAIL_SENT",
-                        description=f"Sent step email to {email_obj.to_email}",
-                    ))
-
-            # Update CampaignLead status to ACTIVE/WAITING
-            if email_obj.campaign_lead_id:
-                clead_stmt = select(CampaignLead).where(CampaignLead.id == email_obj.campaign_lead_id)
-                clead_res = await db.execute(clead_stmt)
-                clead = clead_res.scalar_one_or_none()
-                if clead:
-                    clead.status = "ACTIVE"
-                    clead.current_step += 1
-
-            await db.commit()
-            return {"status": "sent", "email_id": email_id, "message_id": message_id}
-        else:
-            email_obj.status = EmailStatus.FAILED
-            email_obj.failed_at = now
-            email_obj.failure_message = err_msg or "SMTP Delivery Failed"
-
-            if email_obj.campaign_lead_id:
-                clead_stmt = select(CampaignLead).where(CampaignLead.id == email_obj.campaign_lead_id)
-                clead_res = await db.execute(clead_stmt)
-                clead = clead_res.scalar_one_or_none()
-                if clead:
-                    clead.status = "FAILED"
-                    clead.stop_reason = err_msg
-
-            await db.commit()
-            return {"status": "failed", "email_id": email_id, "error": err_msg}
+    """Send one specific queued email through the same pipeline as bulk sends (kept for manual 'send now')."""
+    from app.services import bulk_sender
+    async with task_session() as db:
+        ids = [UUID(email_id)]
+        claimed = await bulk_sender.claim_batch(db, 1, only_ids=ids)
+        if not claimed:
+            return {"status": "skipped", "email_id": email_id, "reason": "not queued or already handled"}
+        stats = await bulk_sender.process_batch(db, claimed)
+        return {"status": "processed", "email_id": email_id, **stats}
 
 
 @celery_app.task(name="tasks.send_campaign_email")
 def send_campaign_email_task(email_id: str):
-    """Background task to send campaign email via connected SMTP or Mailpit."""
-    logger.info(f"[Celery Worker] Executing email send for email_id: {email_id}")
+    """Compatibility shim: queued emails are drained by tasks.run_send_cycle; this just sends one now."""
     return asyncio.run(execute_email_send_async(email_id))
+
+
+@celery_app.task(name="tasks.run_send_cycle", soft_time_limit=120, time_limit=150)
+def run_send_cycle_task():
+    """Drain due queued emails for up to bulk_cycle_seconds. Safe to overlap: claims are exclusive."""
+    from app.services import bulk_sender
+    return asyncio.run(bulk_sender.run_send_cycle(task_session))
+
+
+@celery_app.task(name="tasks.dispatch_webhooks", soft_time_limit=60, time_limit=90)
+def dispatch_webhooks_task():
+    """Deliver queued email-event webhooks (retries with backoff are handled inside)."""
+    from app.services.email_events import dispatch_webhooks
+    return asyncio.run(dispatch_webhooks(task_session))
 
 
 @celery_app.task(name="tasks.run_campaign_scheduler")
@@ -148,8 +93,20 @@ def run_campaign_scheduler_task():
     logger.info("[Celery Worker] Running periodic campaign scheduler checks...")
     from app.services.scheduler import CampaignSchedulerEngine
     async def _run():
-        async with AsyncSessionLocal() as db:
+        async with task_session() as db:
             return await CampaignSchedulerEngine.process_due_campaign_steps(db)
+    return asyncio.run(_run())
+
+
+@celery_app.task(name="tasks.reset_daily_mailbox_limits")
+def reset_daily_mailbox_limits_task():
+    """Daily Celery task to reset mailbox sent_today counters."""
+    logger.info("[Celery Worker] Resetting daily mailbox sent_today counters...")
+    from app.services.scheduler import CampaignSchedulerEngine
+    async def _run():
+        async with task_session() as db:
+            reset_count = await CampaignSchedulerEngine.reset_daily_mailbox_counts(db)
+            return {"reset_count": reset_count}
     return asyncio.run(_run())
 
 
@@ -159,7 +116,7 @@ def sync_all_mailboxes_task():
     logger.info("[Celery Worker] Running periodic mailboxes sync...")
     from app.services.mail_sync_service import MailSyncService
     async def _run():
-        async with AsyncSessionLocal() as db:
+        async with task_session() as db:
             return await MailSyncService.sync_all_active_mailboxes(db)
     return asyncio.run(_run())
 
@@ -170,7 +127,7 @@ def batch_analyze_unprocessed_emails_task():
     logger.info("[Celery Worker] Running batch AI email analysis...")
     from app.services.email_analysis_service import EmailAnalysisService
     async def _run():
-        async with AsyncSessionLocal() as db:
+        async with task_session() as db:
             count = await EmailAnalysisService.batch_analyze_unprocessed(db, limit=10)
             return {"analyzed_count": count}
     return asyncio.run(_run())
@@ -182,7 +139,7 @@ def process_domain_event_task(event_id: str):
     logger.info(f"[Celery Worker] Processing domain event_id: {event_id}")
     from app.services.automation_engine import AutomationEngineService
     async def _run():
-        async with AsyncSessionLocal() as db:
+        async with task_session() as db:
             return await AutomationEngineService.process_event(db, UUID(event_id))
     return asyncio.run(_run())
 
@@ -192,4 +149,41 @@ def deliver_webhook_task(delivery_id: str):
     """Background Celery task to deliver signed webhook dispatch."""
     logger.info(f"[Celery Worker] Executing webhook delivery for delivery_id: {delivery_id}")
     from app.services.webhook_service import WebhookService
-    return {"status": "executed", "delivery_id": delivery_id}
+
+    async def _run():
+        async with task_session() as db:
+            del_res = await db.execute(select(WebhookDelivery).where(WebhookDelivery.id == UUID(delivery_id)))
+            delivery = del_res.scalar_one_or_none()
+            if not delivery:
+                return {"status": "error", "message": "Delivery record not found"}
+
+            ep_res = await db.execute(select(WebhookEndpoint).where(WebhookEndpoint.id == delivery.webhook_endpoint_id))
+            endpoint = ep_res.scalar_one_or_none()
+            if not endpoint or not endpoint.is_active:
+                delivery.status = "FAILED"
+                await db.commit()
+                return {"status": "error", "message": "Webhook endpoint inactive or missing"}
+
+            event = None
+            if delivery.event_id:
+                ev_res = await db.execute(select(Event).where(Event.id == delivery.event_id))
+                event = ev_res.scalar_one_or_none()
+
+            success, http_status, _resp = await WebhookService.deliver_webhook(
+                target_url=endpoint.url,
+                secret_or_encrypted=endpoint.secret,
+                event_id=str(event.id) if event else delivery_id,
+                event_type=event.type if event else "webhook.dispatch",
+                workspace_id=str(delivery.workspace_id),
+                payload=event.payload if event and event.payload else {},
+                allow_dev_localhost=(settings.env_name == "development"),
+            )
+
+            delivery.attempt_count = (delivery.attempt_count or 0) + 1
+            delivery.last_attempt_at = datetime.utcnow()
+            delivery.http_status = http_status
+            delivery.status = "DELIVERED" if success else "FAILED"
+            await db.commit()
+            return {"status": delivery.status, "delivery_id": delivery_id, "http_status": http_status}
+
+    return asyncio.run(_run())
