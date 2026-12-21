@@ -221,7 +221,12 @@ async def process_batch(db: AsyncSession, ids: List[UUID], send_fn=sp.send_chunk
             body_html=apply_tracking(e.body_html, str(e.id), str(e.workspace_id), bool(e.track_opens), bool(e.track_clicks)),
             unsubscribe_url=e.unsubscribe_url, reply_to=e.reply_to, in_reply_to=e.in_reply_to, references=e.references,
             envelope_from=verp_address(e.id, return_path) if (direct and return_path) else None,
-            dkim=dkim_keys.get((e.workspace_id, domain_of(e.from_email))))
+            dkim=dkim_keys.get((e.workspace_id, domain_of(e.from_email))),
+            cc_emails=e.cc_emails or None,
+            bcc_emails=e.bcc_emails or None,
+            custom_headers=e.custom_headers or None,
+            tags=e.tags or None,
+            attachments=e.attachments_json or None)
 
     for cfg, items in groups.values():
         n = max(1, settings.bulk_connections)
@@ -408,6 +413,14 @@ async def _apply_results(db: AsyncSession, emails: List[Email], mailboxes: Dict[
         mb = mailboxes.get(mailbox_id)
         if mb is not None and stats["sent"]:
             mb.last_success_at = now
+        if mb is not None:
+            # Release pre-counted daily quota for emails that never left the server
+            unsent_for_mb = sum(
+                1 for e in emails
+                if e.mailbox_id == mailbox_id and (results.get(str(e.id)) and results[str(e.id)].kind == "unsendable")
+            )
+            if unsent_for_mb:
+                mb.sent_today = max(0, (mb.sent_today or 0) - unsent_for_mb)
     await db.commit()
 
     if stats["bounced"]:
@@ -496,24 +509,20 @@ async def queue_stats(db: AsyncSession, workspace_id: UUID, campaign_id: Optiona
 
 
 async def inline_worker_loop(interval_seconds: float = 10.0) -> None:
-    """Fallback when no Celery broker is reachable (dev / single-process deploys): enqueue due campaign
-    steps and drain the queue from inside the API process. Idles while a real broker is up. Never exits
-    on errors; stops only when cancelled."""
+    """Fallback when no Celery broker is reachable (dev / single-process deploys): run all 7 engine
+    pipelines on their respective cadences inside the API process. Idles while a real broker is up.
+    Never exits on errors; stops only when cancelled."""
     import asyncio
 
     from app.database import async_session
     from app.services.event_bus import _broker_reachable
-    from app.services.scheduler import CampaignSchedulerEngine
+    from app.services.pipeline_runner import run_inline_tick
 
-    logger.info("[BulkSender] Inline worker started (used only while the Celery broker is unreachable)")
+    logger.info("[BulkSender] Inline pipeline worker started (used only while the Celery broker is unreachable)")
     while True:
         try:
             if not _broker_reachable():
-                async with async_session() as db:
-                    await CampaignSchedulerEngine.process_due_campaign_steps(db)
-                await run_send_cycle(async_session, max_seconds=max(5, int(interval_seconds)))
-                from app.services.email_events import dispatch_webhooks
-                await dispatch_webhooks(async_session)
+                await run_inline_tick(async_session, interval_seconds=interval_seconds)
         except asyncio.CancelledError:
             raise
         except Exception:

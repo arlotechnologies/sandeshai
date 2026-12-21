@@ -4,7 +4,7 @@ import { useEffect, useState } from 'react';
 import RevealAnimation from '@/src/components/animation/reveal-animation';
 import { getActiveWorkspaceId } from '@/src/lib/auth-helpers';
 import {
-  addDomain, deleteDomain, directReadiness, listDomains, SendingDomain, ReadinessCheck, updateDomain, verifyDomain,
+  addDomain, deleteDomain, directReadiness, listDomains, rotateDomainDkim, SendingDomain, ReadinessCheck, updateDomain, verifyDomain,
 } from '@/src/lib/api/emailPlatform';
 
 const badge = (ok: boolean, label: string) => (
@@ -87,6 +87,7 @@ export default function DomainsPage() {
                   <div className="flex items-center gap-2">
                     <button onClick={() => setOpen(open === d.id ? null : d.id)} className="px-3.5 py-1.5 rounded-lg bg-background-6 text-white/70 hover:text-white text-tagline-4 font-bold">{open === d.id ? 'Hide DNS' : 'DNS records'}</button>
                     <button disabled={busy === d.id} onClick={() => run(d.id, () => verifyDomain(d.id))} className="px-3.5 py-1.5 rounded-lg bg-opai-cyan/20 text-opai-cyan border border-opai-cyan/30 hover:bg-opai-cyan/30 text-tagline-4 font-bold">{busy === d.id ? 'Checking...' : 'Verify now'}</button>
+                    <button disabled={busy === d.id} onClick={() => { setOpen(d.id); run(d.id, () => rotateDomainDkim(d.id)); }} className="px-3.5 py-1.5 rounded-lg bg-amber-500/20 text-amber-300 border border-amber-500/30 hover:bg-amber-500/30 text-tagline-4 font-bold">Rotate DKIM</button>
                     <button onClick={() => confirm(`Delete ${d.name}?`) && run(d.id, () => deleteDomain(d.id))} className="px-3.5 py-1.5 rounded-lg bg-red-500/20 text-red-400 border border-red-500/30 hover:bg-red-500/30 text-tagline-4 font-bold">Delete</button>
                   </div>
                 </div>

@@ -43,6 +43,10 @@ celery_app.conf.update(
             "task": "tasks.run_campaign_scheduler",
             "schedule": 60.0, # 1 minute
         },
+        "broadcast-dispatcher-every-30s": {
+            "task": "tasks.dispatch_scheduled_broadcasts",
+            "schedule": 30.0,
+        },
         "webhook-dispatch": {
             "task": "tasks.dispatch_webhooks",
             "schedule": 15.0,
@@ -80,61 +84,54 @@ def send_campaign_email_task(email_id: str):
 @celery_app.task(name="tasks.run_send_cycle", soft_time_limit=120, time_limit=150)
 def run_send_cycle_task():
     """Drain due queued emails for up to bulk_cycle_seconds. Safe to overlap: claims are exclusive."""
-    from app.services import bulk_sender
-    return asyncio.run(bulk_sender.run_send_cycle(task_session))
+    from app.services import pipeline_runner
+    return asyncio.run(pipeline_runner.run_bulk_sender(task_session, trigger="celery"))
+
+
+@celery_app.task(name="tasks.dispatch_scheduled_broadcasts", soft_time_limit=60, time_limit=90)
+def dispatch_scheduled_broadcasts_task():
+    """Dispatch scheduled Resend-style broadcasts and finalize completed ones."""
+    from app.services import pipeline_runner
+    return asyncio.run(pipeline_runner.run_broadcast_dispatcher(task_session, trigger="celery"))
 
 
 @celery_app.task(name="tasks.dispatch_webhooks", soft_time_limit=60, time_limit=90)
 def dispatch_webhooks_task():
     """Deliver queued email-event webhooks (retries with backoff are handled inside)."""
-    from app.services.email_events import dispatch_webhooks
-    return asyncio.run(dispatch_webhooks(task_session))
+    from app.services import pipeline_runner
+    return asyncio.run(pipeline_runner.run_webhook_dispatcher(task_session, trigger="celery"))
 
 
 @celery_app.task(name="tasks.run_campaign_scheduler")
 def run_campaign_scheduler_task():
     """Periodic Celery task runner for checking due campaign steps."""
     logger.info("[Celery Worker] Running periodic campaign scheduler checks...")
-    from app.services.scheduler import CampaignSchedulerEngine
-    async def _run():
-        async with task_session() as db:
-            return await CampaignSchedulerEngine.process_due_campaign_steps(db)
-    return asyncio.run(_run())
+    from app.services import pipeline_runner
+    return asyncio.run(pipeline_runner.run_campaign_scheduler(task_session, trigger="celery"))
 
 
 @celery_app.task(name="tasks.reset_daily_mailbox_limits")
 def reset_daily_mailbox_limits_task():
-    """Daily Celery task to reset mailbox sent_today counters."""
-    logger.info("[Celery Worker] Resetting daily mailbox sent_today counters...")
-    from app.services.scheduler import CampaignSchedulerEngine
-    async def _run():
-        async with task_session() as db:
-            reset_count = await CampaignSchedulerEngine.reset_daily_mailbox_counts(db)
-            return {"reset_count": reset_count}
-    return asyncio.run(_run())
+    """Daily Celery task to reset mailbox sent_today counters and run maintenance."""
+    logger.info("[Celery Worker] Running daily maintenance pipeline...")
+    from app.services import pipeline_runner
+    return asyncio.run(pipeline_runner.run_daily_maintenance(task_session, trigger="celery"))
 
 
 @celery_app.task(name="tasks.sync_all_mailboxes")
 def sync_all_mailboxes_task():
     """Periodic background task to sync all connected mailboxes across workspaces."""
     logger.info("[Celery Worker] Running periodic mailboxes sync...")
-    from app.services.mail_sync_service import MailSyncService
-    async def _run():
-        async with task_session() as db:
-            return await MailSyncService.sync_all_active_mailboxes(db)
-    return asyncio.run(_run())
+    from app.services import pipeline_runner
+    return asyncio.run(pipeline_runner.run_mailbox_sync(task_session, trigger="celery"))
 
 
 @celery_app.task(name="tasks.batch_analyze_unprocessed_emails")
 def batch_analyze_unprocessed_emails_task():
     """Periodic background task to analyze newly arrived emails with AI pipeline."""
     logger.info("[Celery Worker] Running batch AI email analysis...")
-    from app.services.email_analysis_service import EmailAnalysisService
-    async def _run():
-        async with task_session() as db:
-            count = await EmailAnalysisService.batch_analyze_unprocessed(db, limit=10)
-            return {"analyzed_count": count}
-    return asyncio.run(_run())
+    from app.services import pipeline_runner
+    return asyncio.run(pipeline_runner.run_ai_email_analysis(task_session, trigger="celery"))
 
 
 @celery_app.task(name="tasks.process_domain_event")

@@ -32,7 +32,11 @@ def _matches(subscribed: Optional[list], event_type: str) -> bool:
 
 
 def event_data(e: Email, **extra: Any) -> Dict[str, Any]:
-    data = {"email_id": str(e.id), "to": e.to_email, "from": e.from_email, "subject": e.subject, "category": e.category}
+    data: Dict[str, Any] = {"email_id": str(e.id), "to": e.to_email, "from": e.from_email, "subject": e.subject, "category": e.category}
+    if e.tags:
+        data["tags"] = e.tags
+    if e.broadcast_id:
+        data["broadcast_id"] = str(e.broadcast_id)
     data.update({k: v for k, v in extra.items() if v is not None})
     return data
 

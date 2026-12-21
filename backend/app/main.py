@@ -60,6 +60,9 @@ from app.api.v1.tracking import router as tracking_router
 from app.api.v1.agent import router as agent_router
 from app.api.v1.email_logs import router as email_logs_router
 from app.api.v1.inbound_events import router as inbound_events_router
+from app.api.v1.audiences import router as audiences_router
+from app.api.v1.broadcasts import router as broadcasts_router
+from app.api.v1.pipelines import router as pipelines_router
 # Phase 7 routers & Security
 from app.middleware.security_headers import SecurityHeadersMiddleware
 from app.api.v1.members import router as members_router
@@ -193,6 +196,9 @@ app.include_router(tracking_router, prefix="/api/v1")
 app.include_router(agent_router, prefix="/api/v1")
 app.include_router(email_logs_router, prefix="/api/v1")
 app.include_router(inbound_events_router, prefix="/api/v1")
+app.include_router(audiences_router, prefix="/api/v1")
+app.include_router(broadcasts_router, prefix="/api/v1")
+app.include_router(pipelines_router, prefix="/api/v1")
 
 # Phase 9 routers — Monetization & Billing
 from app.api.v1.plans import router as plans_router

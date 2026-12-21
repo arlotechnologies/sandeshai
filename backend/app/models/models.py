@@ -669,6 +669,14 @@ class Email(Base):
     clicked_at: Mapped[Optional[datetime]] = mapped_column(DateTime)
     in_reply_to: Mapped[Optional[str]] = mapped_column(String(512))   # Message-ID of the mail being answered (threading)
     references: Mapped[Optional[str]] = mapped_column(Text)
+    cc_emails: Mapped[Optional[list]] = mapped_column(JSON)
+    bcc_emails: Mapped[Optional[list]] = mapped_column(JSON)
+    custom_headers: Mapped[Optional[dict]] = mapped_column(JSON)
+    tags: Mapped[Optional[list]] = mapped_column(JSON)  # [{"name": "env", "value": "prod"}]
+    attachments_json: Mapped[Optional[list]] = mapped_column(JSON)  # [{"filename", "content", "content_type", "content_id"}]
+    template_id: Mapped[Optional[uuid.UUID]] = mapped_column(UUID(as_uuid=True))
+    broadcast_id: Mapped[Optional[uuid.UUID]] = mapped_column(UUID(as_uuid=True), index=True)
+    cancelled_at: Mapped[Optional[datetime]] = mapped_column(DateTime)
     created_at: Mapped[datetime] = mapped_column(DateTime, default=datetime.utcnow)
     updated_at: Mapped[datetime] = mapped_column(DateTime, default=datetime.utcnow, onupdate=datetime.utcnow)
 
@@ -1388,6 +1396,89 @@ class Notification(Base):
     is_read: Mapped[bool] = mapped_column(Boolean, default=False, index=True)
     metadata_json: Mapped[dict] = mapped_column(JSON, default=dict)
     created_at: Mapped[datetime] = mapped_column(DateTime, default=datetime.utcnow)
+
+
+# ============================================
+# RESEND-STYLE AUDIENCES, CONTACTS, BROADCASTS & PIPELINE OBSERVABILITY
+# ============================================
+
+class Audience(Base):
+    __tablename__ = "audiences"
+
+    id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), primary_key=True, default=uuid.uuid4)
+    workspace_id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), ForeignKey("workspaces.id", ondelete="CASCADE"), nullable=False, index=True)
+    name: Mapped[str] = mapped_column(String(255), nullable=False)
+    description: Mapped[Optional[str]] = mapped_column(Text)
+    created_at: Mapped[datetime] = mapped_column(DateTime, default=datetime.utcnow)
+    updated_at: Mapped[datetime] = mapped_column(DateTime, default=datetime.utcnow, onupdate=datetime.utcnow)
+
+    contacts: Mapped[List["AudienceContact"]] = relationship("AudienceContact", back_populates="audience", cascade="all, delete-orphan")
+
+
+class AudienceContact(Base):
+    __tablename__ = "audience_contacts"
+    __table_args__ = (
+        Index("ix_audience_contact_unique", "audience_id", "email", unique=True),
+        Index("ix_audience_contact_ws_email", "workspace_id", "email"),
+    )
+
+    id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), primary_key=True, default=uuid.uuid4)
+    workspace_id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), ForeignKey("workspaces.id", ondelete="CASCADE"), nullable=False, index=True)
+    audience_id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), ForeignKey("audiences.id", ondelete="CASCADE"), nullable=False, index=True)
+    email: Mapped[str] = mapped_column(String(255), nullable=False, index=True)
+    first_name: Mapped[Optional[str]] = mapped_column(String(120))
+    last_name: Mapped[Optional[str]] = mapped_column(String(120))
+    unsubscribed: Mapped[bool] = mapped_column(Boolean, default=False, index=True)
+    properties: Mapped[Optional[dict]] = mapped_column(JSON, default=dict)
+    created_at: Mapped[datetime] = mapped_column(DateTime, default=datetime.utcnow)
+    updated_at: Mapped[datetime] = mapped_column(DateTime, default=datetime.utcnow, onupdate=datetime.utcnow)
+
+    audience: Mapped["Audience"] = relationship("Audience", back_populates="contacts")
+
+
+class Broadcast(Base):
+    __tablename__ = "broadcasts"
+
+    id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), primary_key=True, default=uuid.uuid4)
+    workspace_id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), ForeignKey("workspaces.id", ondelete="CASCADE"), nullable=False, index=True)
+    audience_id: Mapped[Optional[uuid.UUID]] = mapped_column(UUID(as_uuid=True), ForeignKey("audiences.id", ondelete="SET NULL"), index=True)
+    smart_list_id: Mapped[Optional[uuid.UUID]] = mapped_column(UUID(as_uuid=True), ForeignKey("smart_lists.id", ondelete="SET NULL"))
+    template_id: Mapped[Optional[uuid.UUID]] = mapped_column(UUID(as_uuid=True), ForeignKey("email_templates.id", ondelete="SET NULL"))
+    name: Mapped[str] = mapped_column(String(255), nullable=False)
+    from_email: Mapped[str] = mapped_column(String(255), nullable=False)
+    from_name: Mapped[Optional[str]] = mapped_column(String(255))
+    reply_to: Mapped[Optional[str]] = mapped_column(String(255))
+    subject: Mapped[str] = mapped_column(String(512), nullable=False)
+    body_html: Mapped[Optional[str]] = mapped_column(Text)
+    body_text: Mapped[Optional[str]] = mapped_column(Text)
+    status: Mapped[str] = mapped_column(String(30), default="DRAFT", index=True)  # DRAFT | SCHEDULED | SENDING | SENT | CANCELLED
+    track_opens: Mapped[bool] = mapped_column(Boolean, default=True)
+    track_clicks: Mapped[bool] = mapped_column(Boolean, default=True)
+    tags: Mapped[Optional[list]] = mapped_column(JSON)
+    scheduled_at: Mapped[Optional[datetime]] = mapped_column(DateTime, index=True)
+    sent_at: Mapped[Optional[datetime]] = mapped_column(DateTime)
+    total_recipients: Mapped[int] = mapped_column(Integer, default=0)
+    queued_count: Mapped[int] = mapped_column(Integer, default=0)
+    suppressed_count: Mapped[int] = mapped_column(Integer, default=0)
+    created_at: Mapped[datetime] = mapped_column(DateTime, default=datetime.utcnow)
+    updated_at: Mapped[datetime] = mapped_column(DateTime, default=datetime.utcnow, onupdate=datetime.utcnow)
+
+
+class PipelineRun(Base):
+    __tablename__ = "pipeline_runs"
+    __table_args__ = (
+        Index("ix_pipeline_runs_name_started", "pipeline_name", "started_at"),
+    )
+
+    id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), primary_key=True, default=uuid.uuid4)
+    pipeline_name: Mapped[str] = mapped_column(String(100), nullable=False, index=True)
+    status: Mapped[str] = mapped_column(String(30), default="SUCCESS", index=True)  # SUCCESS | ERROR | SKIPPED
+    trigger: Mapped[str] = mapped_column(String(30), default="inline")  # inline | celery | manual
+    duration_ms: Mapped[int] = mapped_column(Integer, default=0)
+    result_json: Mapped[Optional[dict]] = mapped_column(JSON)
+    error_message: Mapped[Optional[str]] = mapped_column(Text)
+    started_at: Mapped[datetime] = mapped_column(DateTime, default=datetime.utcnow)
+    completed_at: Mapped[datetime] = mapped_column(DateTime, default=datetime.utcnow)
 
 
 

@@ -41,3 +41,21 @@ export async function generateAiTemplate(objective: string, audience: string, to
     body: JSON.stringify({ objective, audience, tone }),
   });
 }
+
+export async function updateEmailTemplate(id: string, payload: Partial<CreateTemplatePayload>): Promise<EmailTemplateItem> {
+  return apiRequest<EmailTemplateItem>(`/templates/${id}`, {
+    method: 'PATCH',
+    body: JSON.stringify(payload),
+  });
+}
+
+export async function deleteEmailTemplate(id: string): Promise<void> {
+  return apiRequest<void>(`/templates/${id}`, { method: 'DELETE' });
+}
+
+export async function previewEmailTemplate(id: string, variables: Record<string, string>): Promise<{ subject: string; body: string }> {
+  return apiRequest<{ subject: string; body: string }>(`/templates/${id}/preview`, {
+    method: 'POST',
+    body: JSON.stringify({ variables }),
+  });
+}

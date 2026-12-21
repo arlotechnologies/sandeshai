@@ -105,6 +105,23 @@ async def verify(domain_id: UUID, db: AsyncSession = Depends(get_db), user: User
     return _present(domain)
 
 
+@router.post("/{domain_id}/rotate-dkim", response_model=dict)
+async def rotate_dkim(domain_id: UUID, db: AsyncSession = Depends(get_db), user: User = Depends(get_current_user_from_header)):
+    """Rotate the 2048-bit RSA DKIM keypair. Customer must update the TXT record and re-verify."""
+    from app.utils.security import encrypt_secret
+
+    domain = await _owned_domain(db, domain_id, user)
+    keys = await asyncio.to_thread(domain_service.generate_dkim_keypair)
+    domain.dkim_public_key = keys["public_b64"]
+    domain.dkim_private_key_encrypted = encrypt_secret(keys["private_pem"])
+    domain.dkim_verified = False
+    domain.status = "PENDING"
+    domain.updated_at = datetime.utcnow()
+    await db.commit()
+    await db.refresh(domain)
+    return _present(domain)
+
+
 @router.delete("/{domain_id}", status_code=status.HTTP_204_NO_CONTENT)
 async def delete_domain(domain_id: UUID, db: AsyncSession = Depends(get_db), user: User = Depends(get_current_user_from_header)):
     domain = await _owned_domain(db, domain_id, user)

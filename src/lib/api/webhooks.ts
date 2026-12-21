@@ -48,6 +48,41 @@ export async function testWebhook(id: string): Promise<{
   });
 }
 
+export interface WebhookDeliveryLog {
+  id: string;
+  event_type: string | null;
+  status: string;
+  http_status: number | null;
+  attempt_count: number;
+  last_error: string | null;
+  last_attempt_at: string | null;
+  next_retry_at: string | null;
+  created_at: string | null;
+  payload: Record<string, unknown> | null;
+}
+
+export async function updateWebhook(id: string, payload: {
+  name?: string;
+  url?: string;
+  status?: 'ACTIVE' | 'PAUSED';
+  events_subscribed?: string[];
+}): Promise<WebhookEndpoint> {
+  return apiRequest<WebhookEndpoint>(`/webhooks/${id}`, {
+    method: 'PATCH',
+    body: JSON.stringify(payload),
+  });
+}
+
+export async function getWebhookDeliveries(id: string, limit = 50): Promise<WebhookDeliveryLog[]> {
+  return apiRequest<WebhookDeliveryLog[]>(`/webhooks/${id}/deliveries?limit=${limit}`);
+}
+
+export async function replayWebhookDelivery(deliveryId: string): Promise<{ id: string; status: string; message: string }> {
+  return apiRequest<{ id: string; status: string; message: string }>(`/webhooks/deliveries/${deliveryId}/replay`, {
+    method: 'POST',
+  });
+}
+
 export async function deleteWebhook(id: string): Promise<{ message: string }> {
   return apiRequest<{ message: string }>(`/webhooks/${id}`, {
     method: 'DELETE',

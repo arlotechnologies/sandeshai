@@ -7,6 +7,12 @@ import { APIKey, createAPIKey, getAPIKeys, revokeAPIKey } from '@/src/lib/api/ap
 import { getActiveWorkspaceId } from '@/src/lib/auth-helpers';
 
 const SCOPES_LIST = [
+  { id: 'emails:send', label: 'Send Emails & Batch' },
+  { id: 'emails:read', label: 'Read Emails & Events' },
+  { id: 'audiences:read', label: 'Read Audiences & Contacts' },
+  { id: 'audiences:write', label: 'Manage Audiences & Contacts' },
+  { id: 'broadcasts:read', label: 'Read Broadcasts' },
+  { id: 'broadcasts:write', label: 'Create & Send Broadcasts' },
   { id: 'leads:read', label: 'Read Leads' },
   { id: 'leads:write', label: 'Write / Create Leads' },
   { id: 'companies:read', label: 'Read Companies' },

@@ -5,6 +5,8 @@ mailboxes) — the provider is chosen purely by configuration. Everything here i
 in worker threads (see bulk_sender), so a slow or hung server can never block the event loop.
 """
 
+import base64
+import json
 import logging
 import os
 import smtplib
@@ -12,10 +14,12 @@ import ssl
 import threading
 import time
 from dataclasses import dataclass
+from email import encoders
+from email.mime.base import MIMEBase
 from email.mime.multipart import MIMEMultipart
 from email.mime.text import MIMEText
 from email.utils import formatdate, make_msgid, formataddr
-from typing import Callable, Dict, List, Optional
+from typing import Any, Callable, Dict, List, Optional
 
 logger = logging.getLogger(__name__)
 
@@ -74,6 +78,11 @@ class OutboundMessage:
     references: Optional[str] = None
     envelope_from: Optional[str] = None  # SMTP MAIL FROM (bounce address); defaults to from_email
     dkim: Optional[DKIMKey] = None
+    cc_emails: Optional[List[str]] = None
+    bcc_emails: Optional[List[str]] = None
+    custom_headers: Optional[Dict[str, str]] = None
+    tags: Optional[List[Dict[str, str]]] = None
+    attachments: Optional[List[Dict[str, Any]]] = None
 
 
 @dataclass
@@ -137,29 +146,98 @@ def classify_error(code: Optional[int], text: str) -> str:
     return TRANSIENT
 
 
+_RESERVED_HEADERS = {
+    "from", "to", "cc", "bcc", "subject", "date", "message-id", "content-type", "mime-version",
+    "dkim-signature", "return-path", "received", "content-transfer-encoding",
+}
+
+
+def _safe_header_value(val: str) -> str:
+    return str(val).replace("\r", " ").replace("\n", " ").strip()
+
+
 def build_mime(msg: OutboundMessage) -> MIMEMultipart:
-    mime = MIMEMultipart("alternative")
-    mime["Subject"] = msg.subject
-    mime["From"] = formataddr((msg.from_name, msg.from_email)) if msg.from_name else msg.from_email
+    alt = MIMEMultipart("alternative")
+    alt.attach(MIMEText(msg.body_text, "plain", "utf-8"))
+    if msg.body_html:
+        alt.attach(MIMEText(msg.body_html, "html", "utf-8"))
+
+    has_attachments = bool(msg.attachments)
+    if has_attachments:
+        mime = MIMEMultipart("mixed")
+        has_inline = any(bool(a.get("content_id")) for a in (msg.attachments or []))
+        if has_inline:
+            related = MIMEMultipart("related")
+            related.attach(alt)
+            for att in msg.attachments or []:
+                if att.get("content_id"):
+                    related.attach(_build_attachment_part(att))
+            mime.attach(related)
+            for att in msg.attachments or []:
+                if not att.get("content_id"):
+                    mime.attach(_build_attachment_part(att))
+        else:
+            mime.attach(alt)
+            for att in msg.attachments or []:
+                mime.attach(_build_attachment_part(att))
+    else:
+        mime = alt
+
+    mime["Subject"] = _safe_header_value(msg.subject)
+    mime["From"] = formataddr((_safe_header_value(msg.from_name), msg.from_email)) if msg.from_name else msg.from_email
     mime["To"] = msg.to_email
+    if msg.cc_emails:
+        mime["Cc"] = ", ".join(_safe_header_value(a) for a in msg.cc_emails if a)
     mime["Date"] = formatdate(localtime=False)
     mime["Message-ID"] = make_msgid(domain=msg.from_email.split("@")[-1] or None)
     if msg.reply_to:
-        mime["Reply-To"] = msg.reply_to
+        mime["Reply-To"] = _safe_header_value(msg.reply_to)
     if msg.in_reply_to:  # keeps the reply in the same thread in the recipient's mail client
-        mime["In-Reply-To"] = msg.in_reply_to
-        mime["References"] = msg.references or msg.in_reply_to
+        mime["In-Reply-To"] = _safe_header_value(msg.in_reply_to)
+        mime["References"] = _safe_header_value(msg.references or msg.in_reply_to)
     if msg.unsubscribe_url:
         # RFC 8058 one-click unsubscribe — required by Gmail/Yahoo for bulk senders
-        mime["List-Unsubscribe"] = f"<{msg.unsubscribe_url}>"
+        mime["List-Unsubscribe"] = f"<{_safe_header_value(msg.unsubscribe_url)}>"
         mime["List-Unsubscribe-Post"] = "List-Unsubscribe=One-Click"
-    mime.attach(MIMEText(msg.body_text, "plain", "utf-8"))
-    if msg.body_html:
-        mime.attach(MIMEText(msg.body_html, "html", "utf-8"))
+    if msg.tags:
+        try:
+            mime["X-Sandesh-Tags"] = _safe_header_value(json.dumps(msg.tags, separators=(",", ":")))
+        except Exception:
+            pass
+    if msg.custom_headers:
+        for k, v in msg.custom_headers.items():
+            hk = _safe_header_value(k)
+            if not hk or hk.lower() in _RESERVED_HEADERS or ":" in hk:
+                continue
+            mime[hk] = _safe_header_value(v)
     return mime
 
 
-_SIGNED_HEADERS = [b"from", b"to", b"subject", b"date", b"message-id", b"reply-to", b"in-reply-to", b"references", b"list-unsubscribe", b"list-unsubscribe-post", b"mime-version", b"content-type"]
+def _build_attachment_part(att: Dict[str, Any]) -> MIMEBase:
+    content_type = str(att.get("content_type") or "application/octet-stream")
+    if "/" in content_type:
+        maintype, subtype = content_type.split("/", 1)
+    else:
+        maintype, subtype = "application", "octet-stream"
+    part = MIMEBase(maintype.strip() or "application", subtype.strip() or "octet-stream")
+    raw_content = att.get("content") or ""
+    if isinstance(raw_content, bytes):
+        data = raw_content
+    else:
+        data = base64.b64decode(str(raw_content))
+    part.set_payload(data)
+    encoders.encode_base64(part)
+    filename = _safe_header_value(str(att.get("filename") or "attachment"))
+    cid = att.get("content_id")
+    if cid:
+        part.add_header("Content-ID", f"<{_safe_header_value(str(cid)).strip('<>')}>")
+        part.add_header("Content-Disposition", "inline", filename=filename)
+    else:
+        part.add_header("Content-Disposition", "attachment", filename=filename)
+    return part
+
+
+_SIGNED_HEADERS = [b"from", b"to", b"cc", b"subject", b"date", b"message-id", b"reply-to", b"in-reply-to", b"references", b"list-unsubscribe", b"list-unsubscribe-post", b"mime-version", b"content-type"]
 
 
 def serialize_message(msg: OutboundMessage, mime: Optional[MIMEMultipart] = None) -> bytes:
@@ -218,8 +296,15 @@ class SMTPSession:
         try:
             if self._server is None:
                 self._server = self._connect()
-            refused = self._server.sendmail(msg.envelope_from or msg.from_email, [msg.to_email], serialize_message(msg, mime))
-            if refused:  # recipient rejected without an exception
+            recipients: List[str] = []
+            seen_rcpts = set()
+            for addr in [msg.to_email, *(msg.cc_emails or []), *(msg.bcc_emails or [])]:
+                norm = (addr or "").strip()
+                if norm and norm.lower() not in seen_rcpts:
+                    seen_rcpts.add(norm.lower())
+                    recipients.append(norm)
+            refused = self._server.sendmail(msg.envelope_from or msg.from_email, recipients, serialize_message(msg, mime))
+            if refused and (len(refused) == len(recipients) or msg.to_email in refused):  # primary/all rejected
                 code, text = next(iter(refused.values()))
                 return SendResult(msg.id, classify_error(code, _text(text)), code=code, error=_text(text))
             return SendResult(msg.id, SENT, message_id=mime["Message-ID"])

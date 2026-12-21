@@ -1,7 +1,8 @@
 """Mailbox Sync Orchestrator Service — Coordinates email synchronization across Gmail, Outlook, and IMAP."""
 
+import asyncio
 import logging
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 from typing import Any, Dict, List, Optional, Tuple
 from uuid import UUID
 from sqlalchemy import select
@@ -57,6 +58,9 @@ class MailSyncService:
                     if refresh_err or not access_token:
                         err_msg = f"Gmail token refresh failed: {refresh_err}"
                     else:
+                        mailbox.oauth_access_token_encrypted = encrypt_secret(access_token)
+                        if expires_in:
+                            mailbox.oauth_token_expires_at = datetime.utcnow() + timedelta(seconds=int(expires_in))
                         messages, next_token, fetch_err = await GmailService.fetch_messages(
                             access_token=access_token, limit=50
                         )
@@ -76,6 +80,9 @@ class MailSyncService:
                     if refresh_err or not access_token:
                         err_msg = f"Outlook token refresh failed: {refresh_err}"
                     else:
+                        mailbox.oauth_access_token_encrypted = encrypt_secret(access_token)
+                        if expires_in:
+                            mailbox.oauth_token_expires_at = datetime.utcnow() + timedelta(seconds=int(expires_in))
                         messages, fetch_err = await OutlookService.fetch_messages(
                             access_token=access_token, limit=50
                         )
@@ -103,7 +110,8 @@ class MailSyncService:
                     last_sync = sync_res.scalars().first()
                     last_uid = last_sync.last_synced_uid if last_sync else None
 
-                    messages, highest_uid, fetch_err = IMAPService.fetch_messages(
+                    messages, highest_uid, fetch_err = await asyncio.to_thread(
+                        IMAPService.fetch_messages,
                         imap_host=imap_host,
                         imap_port=imap_port,
                         username=username,
@@ -129,6 +137,7 @@ class MailSyncService:
                             ))
 
             bounces = []
+            new_inbound_ids: List[UUID] = []
             # Store / Upsert messages into Database
             for msg_dict in raw_messages:
                 prov_id = msg_dict.get("provider_message_id")
@@ -178,10 +187,13 @@ class MailSyncService:
                         is_auto_reply=bool(msg_dict.get("is_auto_reply", False)),
                     )
                     db.add(new_msg)
+                    await db.flush()
                     synced_count += 1
                     bounce = parse_bounce(new_msg.from_email, new_msg.subject, new_msg.body_text or "")
                     if bounce:
                         bounces.append(bounce)
+                    elif not new_msg.is_sent:
+                        new_inbound_ids.append(new_msg.id)
 
             mailbox.last_synced_at = datetime.utcnow()
             if err_msg:
@@ -200,9 +212,23 @@ class MailSyncService:
                     logger.exception("Could not apply bounce notice")
                     await db.rollback()
 
+            # Trigger AI analysis + reply agent immediately for newly arrived inbound replies (cap per sync)
+            analyzed_count = 0
+            if new_inbound_ids:
+                from app.services.email_analysis_service import EmailAnalysisService
+
+                for mid in new_inbound_ids[:10]:
+                    try:
+                        if await EmailAnalysisService.analyze_email(db, mid):
+                            analyzed_count += 1
+                    except Exception:
+                        logger.exception(f"Auto-analysis failed for synced message {mid}")
+                        await db.rollback()
+
             return {
                 "status": "success" if not err_msg else "partial",
                 "synced_count": synced_count,
+                "analyzed_count": analyzed_count,
                 "error": err_msg,
             }
 

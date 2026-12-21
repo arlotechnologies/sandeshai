@@ -3,7 +3,7 @@
 import { Fragment, useEffect, useState } from 'react';
 import RevealAnimation from '@/src/components/animation/reveal-animation';
 import { resolveActiveWorkspaceId } from '@/src/lib/auth-helpers';
-import { EmailLog, EmailStats, emailEvents, emailStats, listEmailLogs } from '@/src/lib/api/emailPlatform';
+import { EmailLog, EmailStats, cancelEmailLog, emailEvents, emailStats, listEmailLogs, resendEmailLog } from '@/src/lib/api/emailPlatform';
 
 function formatTimestamp(ts?: string | null) {
   if (!ts) return '';
@@ -12,9 +12,9 @@ function formatTimestamp(ts?: string | null) {
   return Number.isNaN(d.getTime()) ? ts : d.toLocaleString();
 }
 
-const STATUSES = ['', 'QUEUED', 'SENDING', 'SENT', 'DELIVERED', 'BOUNCED', 'FAILED'];
+const STATUSES = ['', 'QUEUED', 'SCHEDULED', 'SENDING', 'SENT', 'DELIVERED', 'BOUNCED', 'FAILED', 'CANCELLED'];
 const tone: Record<string, string> = {
-  SENT: 'text-opai-green', DELIVERED: 'text-opai-green', BOUNCED: 'text-red-400', FAILED: 'text-red-400', QUEUED: 'text-amber-300', SENDING: 'text-opai-cyan',
+  SENT: 'text-opai-green', DELIVERED: 'text-opai-green', BOUNCED: 'text-red-400', FAILED: 'text-red-400', CANCELLED: 'text-white/50', QUEUED: 'text-amber-300', SCHEDULED: 'text-opai-purple', SENDING: 'text-opai-cyan',
 };
 
 function Stat({ label, value, warn }: { label: string; value: string | number; warn?: boolean }) {
@@ -52,6 +52,14 @@ export default function EmailLogsPage() {
     if (selected === id) return setSelected(null);
     setSelected(id);
     try { setEvents(await emailEvents(id)); } catch { setEvents([]); }
+  }
+
+  async function handleCancel(id: string) {
+    try { await cancelEmailLog(id); await load(); } catch (e: unknown) { setError(e instanceof Error ? e.message : 'Cancel failed'); }
+  }
+
+  async function handleResend(id: string) {
+    try { await resendEmailLog(id); await load(); } catch (e: unknown) { setError(e instanceof Error ? e.message : 'Resend failed'); }
   }
 
   return (
@@ -106,8 +114,22 @@ export default function EmailLogsPage() {
                       <td className="text-white/50">{formatTimestamp(l.created_at)}</td>
                     </tr>
                     {selected === l.id && (
-                      <tr className="bg-background-6"><td colSpan={6} className="p-3 space-y-1">
-                        <div className="text-white/50">From {l.from_email} · attempts {l.attempt_count}{l.category ? ` · ${l.category}` : ''}</div>
+                      <tr className="bg-background-6"><td colSpan={6} className="p-3 space-y-2">
+                        <div className="flex flex-wrap items-center justify-between gap-2">
+                          <div className="text-white/50">From {l.from_email} · attempts {l.attempt_count}{l.category ? ` · ${l.category}` : ''}</div>
+                          <div className="flex gap-2">
+                            {(l.status === 'QUEUED' || l.status === 'SCHEDULED') && (
+                              <button onClick={(e) => { e.stopPropagation(); handleCancel(l.id); }} className="px-2.5 py-1 rounded-lg bg-amber-500/20 text-amber-300 border border-amber-500/30 font-bold cursor-pointer">
+                                Cancel Send
+                              </button>
+                            )}
+                            {l.status !== 'SENDING' && (
+                              <button onClick={(e) => { e.stopPropagation(); handleResend(l.id); }} className="px-2.5 py-1 rounded-lg bg-opai-cyan/20 text-opai-cyan border border-opai-cyan/30 font-bold cursor-pointer">
+                                Resend Copy
+                              </button>
+                            )}
+                          </div>
+                        </div>
                         {l.failure_message && <div className="text-red-300">{l.failure_code}: {l.failure_message}</div>}
                         {events.length === 0 ? <div className="text-white/40">No events yet.</div> : events.map((e, i) => (
                           <div key={i} className="text-white/80">{formatTimestamp(e.created_at)} — <span className="text-opai-cyan">{e.type}</span></div>))}

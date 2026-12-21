@@ -2,9 +2,10 @@
 
 import json
 import logging
-from typing import List, Optional
+import re
+from typing import Any, Dict, List, Optional
 from uuid import UUID
-from fastapi import APIRouter, Depends, Query
+from fastapi import APIRouter, Depends, HTTPException, Query, status
 from pydantic import BaseModel
 from sqlalchemy import or_, select
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -30,6 +31,18 @@ class GenerateAiTemplatePayload(BaseModel):
     objective: str
     audience: str
     tone: Optional[str] = "Professional"
+
+
+class UpdateTemplatePayload(BaseModel):
+    name: Optional[str] = None
+    category: Optional[str] = None
+    subject: Optional[str] = None
+    body: Optional[str] = None
+    tone: Optional[str] = None
+
+
+class PreviewTemplatePayload(BaseModel):
+    variables: Dict[str, Any] = {}
 
 
 async def seed_system_templates_if_empty(db: AsyncSession):
@@ -163,3 +176,84 @@ async def generate_ai_template(
         "recommended_tone": tone,
         "provider": "fallback",
     }
+
+
+@router.get("/{template_id}", response_model=dict)
+async def get_template(
+    template_id: UUID,
+    db: AsyncSession = Depends(get_db),
+    user: User = Depends(get_current_user_from_header),
+):
+    tmpl = (await db.execute(select(EmailTemplate).where(EmailTemplate.id == template_id))).scalar_one_or_none()
+    if not tmpl:
+        raise HTTPException(status_code=404, detail="Template not found")
+    if not tmpl.is_system and tmpl.workspace_id:
+        await verify_workspace_access(workspace_id=tmpl.workspace_id, user=user, db=db)
+    return {
+        "id": str(tmpl.id),
+        "name": tmpl.name,
+        "category": tmpl.category,
+        "subject": tmpl.subject,
+        "body": tmpl.body,
+        "tone": tmpl.tone,
+        "is_system": tmpl.is_system,
+    }
+
+
+@router.patch("/{template_id}", response_model=dict)
+async def update_template(
+    template_id: UUID,
+    body: UpdateTemplatePayload,
+    db: AsyncSession = Depends(get_db),
+    user: User = Depends(get_current_user_from_header),
+):
+    tmpl = (await db.execute(select(EmailTemplate).where(EmailTemplate.id == template_id))).scalar_one_or_none()
+    if not tmpl:
+        raise HTTPException(status_code=404, detail="Template not found")
+    if tmpl.is_system:
+        raise HTTPException(status_code=403, detail="System templates cannot be modified.")
+    if tmpl.workspace_id:
+        await verify_workspace_access(workspace_id=tmpl.workspace_id, user=user, db=db)
+    for field in ("name", "category", "subject", "body", "tone"):
+        val = getattr(body, field)
+        if val is not None:
+            setattr(tmpl, field, val)
+    await db.commit()
+    await db.refresh(tmpl)
+    return {"id": str(tmpl.id), "name": tmpl.name, "subject": tmpl.subject, "body": tmpl.body, "category": tmpl.category, "tone": tmpl.tone}
+
+
+@router.delete("/{template_id}", status_code=status.HTTP_204_NO_CONTENT)
+async def delete_template(
+    template_id: UUID,
+    db: AsyncSession = Depends(get_db),
+    user: User = Depends(get_current_user_from_header),
+):
+    tmpl = (await db.execute(select(EmailTemplate).where(EmailTemplate.id == template_id))).scalar_one_or_none()
+    if not tmpl:
+        raise HTTPException(status_code=404, detail="Template not found")
+    if tmpl.is_system:
+        raise HTTPException(status_code=403, detail="System templates cannot be deleted.")
+    if tmpl.workspace_id:
+        await verify_workspace_access(workspace_id=tmpl.workspace_id, user=user, db=db)
+    await db.delete(tmpl)
+    await db.commit()
+
+
+@router.post("/{template_id}/preview", response_model=dict)
+async def preview_template(
+    template_id: UUID,
+    body: PreviewTemplatePayload,
+    db: AsyncSession = Depends(get_db),
+    user: User = Depends(get_current_user_from_header),
+):
+    tmpl = (await db.execute(select(EmailTemplate).where(EmailTemplate.id == template_id))).scalar_one_or_none()
+    if not tmpl:
+        raise HTTPException(status_code=404, detail="Template not found")
+    if not tmpl.is_system and tmpl.workspace_id:
+        await verify_workspace_access(workspace_id=tmpl.workspace_id, user=user, db=db)
+
+    def _sub(text: str) -> str:
+        return re.sub(r"\{\{\s*([a-zA-Z0-9_]+)\s*\}\}", lambda m: str(body.variables.get(m.group(1), m.group(0))), text or "")
+
+    return {"subject": _sub(tmpl.subject), "body": _sub(tmpl.body)}

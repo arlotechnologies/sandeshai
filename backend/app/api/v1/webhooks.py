@@ -1,13 +1,14 @@
 """Webhooks API Endpoints — Outgoing HMAC-signed webhooks & incoming webhook receivers."""
 
 import secrets
+from datetime import datetime
 from typing import List, Optional
 from uuid import UUID
-from fastapi import APIRouter, Depends, HTTPException, Query, Request, status
+from fastapi import APIRouter, BackgroundTasks, Depends, HTTPException, Query, Request, status
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 from app.config import get_settings
-from app.database import get_db
+from app.database import async_session, get_db
 from app.middleware.api_key_auth import hash_api_key
 from app.middleware.tenant import get_current_user_from_header, verify_workspace_access
 from app.models.models import APIKey, AuditLog, Event, User, WebhookDelivery, WebhookEndpoint
@@ -189,6 +190,107 @@ async def receive_incoming_webhook(
         "status": "ACCEPTED",
         "message": "Incoming webhook processed and domain event published",
     }
+
+
+@router.patch("/{webhook_id}", response_model=dict)
+async def update_webhook(
+    webhook_id: UUID,
+    body: WebhookUpdatePayload,
+    db: AsyncSession = Depends(get_db),
+    user: User = Depends(get_current_user_from_header),
+):
+    """Update webhook endpoint name, URL (with SSRF check), status, or subscribed events."""
+    ep = (await db.execute(select(WebhookEndpoint).where(WebhookEndpoint.id == webhook_id))).scalar_one_or_none()
+    if not ep:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Webhook endpoint not found")
+    await verify_workspace_access(workspace_id=ep.workspace_id, user=user, db=db)
+
+    if body.url is not None:
+        is_dev = get_settings().debug and get_settings().env_name.lower() == "development"
+        is_safe, reason = WebhookService.is_safe_webhook_url(body.url, allow_localhost_dev=is_dev)
+        if not is_safe:
+            raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=f"SSRF Protection: {reason}")
+        ep.url = body.url
+    if body.name is not None:
+        ep.name = body.name
+    if body.status is not None:
+        ep.status = body.status.upper()
+    if body.events_subscribed is not None:
+        ep.events_subscribed = body.events_subscribed
+    ep.updated_at = datetime.utcnow()
+    await db.commit()
+    await db.refresh(ep)
+    return {
+        "id": str(ep.id),
+        "workspace_id": str(ep.workspace_id),
+        "name": ep.name,
+        "url": ep.url,
+        "status": ep.status,
+        "events_subscribed": ep.events_subscribed or ["*"],
+        "updated_at": ep.updated_at.isoformat(),
+    }
+
+
+@router.get("/{webhook_id}/deliveries", response_model=List[dict])
+async def list_webhook_deliveries(
+    webhook_id: UUID,
+    limit: int = Query(50, ge=1, le=200),
+    db: AsyncSession = Depends(get_db),
+    user: User = Depends(get_current_user_from_header),
+):
+    """List delivery logs for a webhook endpoint."""
+    ep = (await db.execute(select(WebhookEndpoint).where(WebhookEndpoint.id == webhook_id))).scalar_one_or_none()
+    if not ep:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Webhook endpoint not found")
+    await verify_workspace_access(workspace_id=ep.workspace_id, user=user, db=db)
+
+    rows = (
+        await db.execute(
+            select(WebhookDelivery)
+            .where(WebhookDelivery.webhook_endpoint_id == webhook_id)
+            .order_by(WebhookDelivery.created_at.desc())
+            .limit(limit)
+        )
+    ).scalars().all()
+    return [
+        {
+            "id": str(d.id),
+            "event_type": d.event_type,
+            "status": d.status,
+            "http_status": d.http_status,
+            "attempt_count": d.attempt_count,
+            "last_error": d.last_error,
+            "last_attempt_at": d.last_attempt_at.isoformat() if d.last_attempt_at else None,
+            "next_retry_at": d.next_retry_at.isoformat() if d.next_retry_at else None,
+            "created_at": d.created_at.isoformat() if d.created_at else None,
+            "payload": d.payload,
+        }
+        for d in rows
+    ]
+
+
+@router.post("/deliveries/{delivery_id}/replay", response_model=dict)
+async def replay_webhook_delivery(
+    delivery_id: UUID,
+    background: BackgroundTasks,
+    db: AsyncSession = Depends(get_db),
+    user: User = Depends(get_current_user_from_header),
+):
+    """Re-queue a webhook delivery for immediate redelivery."""
+    d = (await db.execute(select(WebhookDelivery).where(WebhookDelivery.id == delivery_id))).scalar_one_or_none()
+    if not d:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Webhook delivery not found")
+    await verify_workspace_access(workspace_id=d.workspace_id, user=user, db=db)
+    if not d.event_type:
+        raise HTTPException(status_code=status.HTTP_422_UNPROCESSABLE_ENTITY, detail="Delivery has no replayable event payload.")
+    d.status = "QUEUED"
+    d.attempt_count = 0
+    d.next_retry_at = datetime.utcnow()
+    d.last_error = None
+    await db.commit()
+    from app.services.email_events import dispatch_webhooks
+    background.add_task(dispatch_webhooks, async_session)
+    return {"id": str(d.id), "status": "QUEUED", "message": "Webhook delivery queued for replay."}
 
 
 @router.delete("/{webhook_id}")
