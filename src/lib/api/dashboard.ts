@@ -61,7 +61,10 @@ export interface DashboardSummary {
   };
 }
 
-export async function getDashboardSummary(workspaceId?: string): Promise<DashboardSummary> {
-  const url = workspaceId ? `/dashboard/summary?workspace_id=${workspaceId}` : '/dashboard/summary';
-  return apiRequest<DashboardSummary>(url);
+export async function getDashboardSummary(workspaceId?: string, days?: number): Promise<DashboardSummary> {
+  const qs = new URLSearchParams();
+  if (workspaceId) qs.set('workspace_id', workspaceId);
+  if (days) qs.set('days', String(days));
+  const q = qs.toString();
+  return apiRequest<DashboardSummary>(q ? `/dashboard/summary?${q}` : '/dashboard/summary');
 }

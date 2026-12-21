@@ -12,11 +12,13 @@ import {
   ExperimentItem,
 } from '@/src/lib/api/experiments';
 import { getCampaigns, Campaign } from '@/src/lib/api/campaigns';
-import { getActiveWorkspaceId } from '@/src/lib/auth-helpers';
+import { resolveActiveWorkspaceId } from '@/src/lib/auth-helpers';
+import { useToast } from '@/src/context/ToastContext';
 import { PlusIcon, RefreshCwIcon, SparklesIcon } from '@/src/components/shared/icons/untitled-icons';
 
 export default function ExperimentsPage() {
-  const workspaceId = getActiveWorkspaceId();
+  const toast = useToast();
+  const [workspaceId, setWorkspaceId] = useState('');
   const [experiments, setExperiments] = useState<ExperimentItem[]>([]);
   const [campaigns, setCampaigns] = useState<Campaign[]>([]);
   const [loading, setLoading] = useState(true);
@@ -33,9 +35,12 @@ export default function ExperimentsPage() {
   const loadData = async () => {
     try {
       setLoading(true);
+      const wsId = workspaceId || (await resolveActiveWorkspaceId());
+      setWorkspaceId(wsId);
+      if (!wsId) return;
       const [expData, campData] = await Promise.all([
-        getExperiments(workspaceId).catch(() => []),
-        getCampaigns(workspaceId).catch(() => []),
+        getExperiments(wsId).catch(() => []),
+        getCampaigns(wsId).catch(() => []),
       ]);
       setExperiments(expData || []);
       setCampaigns(campData || []);
@@ -51,15 +56,19 @@ export default function ExperimentsPage() {
 
   useEffect(() => {
     loadData();
-  }, [workspaceId]);
+  }, []);
 
   const handleCreate = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (!expName || !varASubject || !varBSubject) return;
+    if (!expName || !varASubject || !varBSubject || !workspaceId) return;
+    const targetCampId = selectedCampaignId || campaigns[0]?.id;
+    if (!targetCampId) {
+      toast.error('Campaign required', 'Create a campaign before launching an A/B experiment.');
+      return;
+    }
 
     try {
       setSubmitting(true);
-      const targetCampId = selectedCampaignId || (campaigns[0]?.id ?? '00000000-0000-0000-0000-000000000000');
       await createExperiment({
         workspace_id: workspaceId,
         campaign_id: targetCampId,
@@ -75,9 +84,10 @@ export default function ExperimentsPage() {
       setVarABody('');
       setVarBSubject('');
       setVarBBody('');
+      toast.success('Experiment launched');
       await loadData();
-    } catch (err: any) {
-      alert(`Failed to launch experiment: ${err?.message || err}`);
+    } catch (err: unknown) {
+      toast.error('Failed to launch experiment', err instanceof Error ? err.message : String(err));
     } finally {
       setSubmitting(false);
     }
@@ -85,7 +95,7 @@ export default function ExperimentsPage() {
 
   const handleGenerateAiVariant = async () => {
     if (!varASubject) {
-      alert('Please enter Variant A Subject first!');
+      toast.info('Variant A required', 'Enter Variant A subject first.');
       return;
     }
     try {
@@ -93,9 +103,9 @@ export default function ExperimentsPage() {
       const res = await generateAiVariant(varASubject, varABody || '');
       setVarBSubject(res.subject_template || `Alternative: ${varASubject}`);
       setVarBBody(res.body_template || varABody);
-    } catch (e: any) {
-      setVarBSubject(`Alternative Angle: ${varASubject}`);
-      setVarBBody(`${varABody}\n\nP.S. Open to exploring how this aligns with your roadmap?`);
+      toast.success('Variant B generated');
+    } catch (e: unknown) {
+      toast.error('Generation failed', e instanceof Error ? e.message : 'AI service unavailable.');
     } finally {
       setGeneratingAi(false);
     }

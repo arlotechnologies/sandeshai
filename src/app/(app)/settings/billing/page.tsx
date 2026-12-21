@@ -193,9 +193,9 @@ export default function BillingSettingsPage() {
           )}
 
           <div className="flex items-center justify-between font-ibm-plex-mono text-tagline-4 text-white/60">
-            <span>Payment Method: VISA ending in •••• 4242</span>
+            <span>Billing managed via subscription portal</span>
             {!subStatus?.subscription?.cancel_at_period_end && (
-              <button onClick={handleCancel} className="text-red-400 hover:underline font-bold">
+              <button onClick={handleCancel} className="text-red-400 hover:underline font-bold cursor-pointer">
                 Cancel Subscription
               </button>
             )}
@@ -207,27 +207,27 @@ export default function BillingSettingsPage() {
       <RevealAnimation delay={0.1}>
         <div className="p-6 rounded-2xl bg-background-5 border border-stroke-1/10 space-y-4">
           <h3 className="font-inter-tight text-tagline-2 font-bold text-white border-b border-stroke-1/10 pb-3">
-            Real-Time Resource Usage Metering
+            Today&apos;s Resource Usage Metering
           </h3>
 
           <div className="grid grid-cols-1 md:grid-cols-2 gap-4 font-ibm-plex-mono text-tagline-3">
             <div className="p-4 rounded-xl bg-background-6 border border-stroke-1/10 space-y-2">
               <div className="flex items-center justify-between text-white">
-                <span>AI Generations</span>
-                <span className="font-bold">{usage?.ai_generations || 342} / 3,000</span>
+                <span>AI Generations (Today)</span>
+                <span className="font-bold">{usage?.ai_generations ?? 0}</span>
               </div>
               <div className="h-2 rounded-full bg-background-5 overflow-hidden">
                 <div
                   className="h-full bg-opai-purple"
-                  style={{ width: `${Math.min(100, ((usage?.ai_generations || 342) / 3000) * 100)}%` }}
+                  style={{ width: `${Math.min(100, ((usage?.ai_generations ?? 0) / 1000) * 100)}%` }}
                 />
               </div>
             </div>
 
             <div className="p-4 rounded-xl bg-background-6 border border-stroke-1/10 space-y-2">
               <div className="flex items-center justify-between text-white">
-                <span>Monthly Email Sends</span>
-                <span className="font-bold">{(usage?.emails_sent || 3840).toLocaleString()} / 50,000</span>
+                <span>Email Sends (Today)</span>
+                <span className="font-bold">{(usage?.emails_sent ?? 0).toLocaleString()}</span>
               </div>
               <div className="h-2 rounded-full bg-background-5 overflow-hidden">
                 <div

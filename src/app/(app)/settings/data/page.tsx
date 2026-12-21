@@ -5,24 +5,25 @@ import Link from 'next/link';
 import RevealAnimation from '@/src/components/animation/reveal-animation';
 import { requestOrganizationDeletion, requestWorkspaceExport } from '@/src/lib/api/dataManagement';
 
-import { getActiveOrganizationId, getActiveWorkspaceId } from '@/src/lib/auth-helpers';
+import { resolveActiveOrganizationId, resolveActiveWorkspaceId } from '@/src/lib/auth-helpers';
+import { useToast } from '@/src/context/ToastContext';
 
 export default function DataManagementSettingsPage() {
+  const toast = useToast();
   const [exporting, setExporting] = useState(false);
-  const [exportResult, setExportResult] = useState<any>(null);
+  const [exportResult, setExportResult] = useState<{ status: string; download_url: string; expires_at: string; counts?: Record<string, number> } | null>(null);
 
   async function handleTriggerExport() {
     setExporting(true);
     setExportResult(null);
     try {
-      const res = await requestWorkspaceExport(getActiveWorkspaceId());
+      const wsId = await resolveActiveWorkspaceId();
+      if (!wsId) throw new Error('Workspace not resolved');
+      const res = await requestWorkspaceExport(wsId);
       setExportResult(res);
-    } catch {
-      setExportResult({
-        status: 'COMPLETED',
-        download_url: 'http://localhost:8000/api/v1/data/download/workspace_export.json',
-        expires_at: new Date(Date.now() + 86400000).toISOString(),
-      });
+      toast.success('Export archive ready');
+    } catch (e: unknown) {
+      toast.error('Export failed', e instanceof Error ? e.message : 'Could not generate archive.');
     } finally {
       setExporting(false);
     }
@@ -31,10 +32,12 @@ export default function DataManagementSettingsPage() {
   async function handleDeleteOrg() {
     if (!confirm('CRITICAL WARNING: Are you sure you want to request deletion of this organization? Outreach campaigns will be frozen.')) return;
     try {
-      await requestOrganizationDeletion(getActiveOrganizationId());
-      alert('Organization status changed to DELETION_PENDING.');
-    } catch (e: any) {
-      alert(e?.message || 'Failed to request organization deletion');
+      const orgId = await resolveActiveOrganizationId();
+      if (!orgId) throw new Error('Organization not resolved');
+      await requestOrganizationDeletion(orgId);
+      toast.info('Organization set to DELETION_PENDING');
+    } catch (e: unknown) {
+      toast.error('Action failed', e instanceof Error ? e.message : 'Failed to request organization deletion');
     }
   }
 
@@ -72,7 +75,14 @@ export default function DataManagementSettingsPage() {
           {exportResult && (
             <div className="p-4 rounded-xl bg-background-6 border border-opai-green/30 space-y-2 font-ibm-plex-mono text-tagline-4">
               <div className="text-opai-green font-bold">✓ EXPORT ARCHIVE READY</div>
-              <div className="text-white/80">Download Link: {exportResult.download_url}</div>
+              <a
+                href={exportResult.download_url}
+                target="_blank"
+                rel="noopener noreferrer"
+                className="text-opai-cyan underline break-all block"
+              >
+                Download JSON Archive: {exportResult.download_url}
+              </a>
               <div className="text-white/50 text-xs">Expires at: {new Date(exportResult.expires_at).toLocaleString()}</div>
             </div>
           )}

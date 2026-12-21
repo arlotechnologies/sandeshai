@@ -1,15 +1,40 @@
 """Nexsas AI Outreach Platform — Database engine and session management."""
 
 from contextlib import asynccontextmanager
+from urllib.parse import parse_qsl, urlencode, urlparse, urlunparse
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker, create_async_engine
 from sqlalchemy.pool import NullPool
 from sqlalchemy.orm import DeclarativeBase
 from app.config import get_settings
 
+
+def _normalize_async_database_url(raw_url: str) -> str:
+    """Normalize Render/RDS/Neon Postgres URLs for SQLAlchemy asyncpg."""
+    url = (raw_url or "").strip()
+    if url.startswith("postgres://"):
+        url = "postgresql+asyncpg://" + url[len("postgres://"):]
+    elif url.startswith("postgresql://"):
+        url = "postgresql+asyncpg://" + url[len("postgresql://"):]
+
+    if url.startswith("postgresql+asyncpg://") and "?" in url:
+        parsed = urlparse(url)
+        new_params = []
+        for k, v in parse_qsl(parsed.query, keep_blank_values=True):
+            if k == "sslmode":
+                new_params.append(("ssl", v))
+            elif k == "channel_binding":
+                continue
+            else:
+                new_params.append((k, v))
+        url = urlunparse(parsed._replace(query=urlencode(new_params)))
+    return url
+
+
 settings = get_settings()
+_async_db_url = _normalize_async_database_url(settings.database_url)
 
 # SQLite needs special connect_args for async
-_is_sqlite = settings.database_url.startswith("sqlite")
+_is_sqlite = _async_db_url.startswith("sqlite")
 
 engine_kwargs = {
     "echo": settings.debug,
@@ -22,7 +47,7 @@ else:
     engine_kwargs["pool_size"] = 10
     engine_kwargs["max_overflow"] = 20
 
-engine = create_async_engine(settings.database_url, **engine_kwargs)
+engine = create_async_engine(_async_db_url, **engine_kwargs)
 
 async_session = async_sessionmaker(engine, class_=AsyncSession, expire_on_commit=False)
 
@@ -43,7 +68,7 @@ async def task_session():
         kwargs["connect_args"] = {"check_same_thread": False}
     else:
         kwargs["poolclass"] = NullPool
-    task_engine = create_async_engine(settings.database_url, **kwargs)
+    task_engine = create_async_engine(_async_db_url, **kwargs)
     maker = async_sessionmaker(task_engine, class_=AsyncSession, expire_on_commit=False)
     try:
         async with maker() as session:

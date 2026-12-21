@@ -86,7 +86,7 @@ class Settings(BaseSettings):
     encryption_key: str = "change-me-32-byte-hex-key"
 
     # Valkey / Redis
-    valkey_url: str = "valkey://localhost:6379/0"
+    valkey_url: str = "redis://localhost:6379/0"
     # Set (e.g. redis://localhost:6379/1) to share API rate limits across workers; empty = per-process limit
     rate_limit_redis_url: str = ""
 
@@ -128,6 +128,7 @@ class Settings(BaseSettings):
 
     # n8n
     n8n_url: str = "http://localhost:5678"
+    n8n_api_key: str = ""
     n8n_webhook_secret: str = "change-me"
 
     model_config = {"env_file": ".env", "env_file_encoding": "utf-8", "extra": "ignore"}
@@ -145,6 +146,19 @@ def validate_production_secrets(settings: Settings) -> None:
             raise ValueError(
                 "CRITICAL PRODUCTION SECURITY FAILURE: SQLite database is prohibited in production mode! "
                 "Configure PostgreSQL in DATABASE_URL."
+            )
+        if settings.encryption_key in ("change-me-32-byte-hex-key", "generate-a-32-byte-hex-key-here", ""):
+            raise ValueError(
+                "CRITICAL PRODUCTION SECURITY FAILURE: Default or missing encryption_key detected in production mode! "
+                "Set a valid Fernet key in ENCRYPTION_KEY."
+            )
+        if settings.n8n_webhook_secret in ("change-me", ""):
+            raise ValueError(
+                "CRITICAL PRODUCTION SECURITY FAILURE: Default or missing n8n_webhook_secret detected in production mode!"
+            )
+        if settings.debug:
+            raise ValueError(
+                "CRITICAL PRODUCTION SECURITY FAILURE: DEBUG must be false in production mode!"
             )
         logger.info("[Config] Production configuration validated successfully.")
 

@@ -51,10 +51,10 @@ const ContactHero = () => (
                       Email
                     </p>
                     <a
-                      href="mailto:support@Sandesh AI.com"
+                      href="mailto:support@sandesh.ai"
                       className="font-inter-tight text-tagline-3 font-normal text-white/60 hover:underline"
                     >
-                      support@Sandesh AI.com
+                      support@sandesh.ai
                     </a>
                   </div>
                 </div>

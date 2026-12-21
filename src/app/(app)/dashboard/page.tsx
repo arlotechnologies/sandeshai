@@ -41,7 +41,7 @@ function ServerIcon({ className = 'size-5' }: { className?: string }) {
  * simply change USE_LEGACY_DASHBOARD to true.
  * The original dashboard implementation remains fully preserved at /dashboard-archived.
  */
-const USE_LEGACY_DASHBOARD = false;
+const USE_LEGACY_DASHBOARD = true;
 
 export default function DashboardPage() {
   if (USE_LEGACY_DASHBOARD) {

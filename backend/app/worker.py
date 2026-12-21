@@ -14,10 +14,14 @@ from app.services.smtp_service import SMTPService
 logger = logging.getLogger(__name__)
 settings = get_settings()
 
+_broker_url = settings.valkey_url
+if _broker_url.startswith("valkey://"):
+    _broker_url = "redis://" + _broker_url[len("valkey://"):]
+
 celery_app = Celery(
     "nexsas_tasks",
-    broker=settings.valkey_url,
-    backend=settings.valkey_url,
+    broker=_broker_url,
+    backend=_broker_url,
 )
 
 celery_app.conf.update(
@@ -159,7 +163,7 @@ def deliver_webhook_task(delivery_id: str):
 
             ep_res = await db.execute(select(WebhookEndpoint).where(WebhookEndpoint.id == delivery.webhook_endpoint_id))
             endpoint = ep_res.scalar_one_or_none()
-            if not endpoint or not endpoint.is_active:
+            if not endpoint or endpoint.status != "ACTIVE":
                 delivery.status = "FAILED"
                 await db.commit()
                 return {"status": "error", "message": "Webhook endpoint inactive or missing"}
@@ -171,7 +175,7 @@ def deliver_webhook_task(delivery_id: str):
 
             success, http_status, _resp = await WebhookService.deliver_webhook(
                 target_url=endpoint.url,
-                secret_or_encrypted=endpoint.secret,
+                secret_or_encrypted=endpoint.secret_encrypted,
                 event_id=str(event.id) if event else delivery_id,
                 event_type=event.type if event else "webhook.dispatch",
                 workspace_id=str(delivery.workspace_id),

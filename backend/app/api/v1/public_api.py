@@ -6,9 +6,10 @@ from fastapi import APIRouter, Depends, HTTPException, Query, status
 from pydantic import BaseModel, Field
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
+from sqlalchemy.orm import selectinload
 from app.database import get_db
 from app.middleware.api_key_auth import APIKeyContext, require_scope
-from app.models.models import Campaign, Company, Conversation, Deal, Lead, Task
+from app.models.models import Campaign, Company, Deal, Lead, LeadStatus, PipelineStage, Task
 from app.services.event_bus import EventBusService
 
 router = APIRouter(prefix="/public", tags=["Public REST API"])
@@ -41,6 +42,7 @@ async def public_list_leads(
     """List leads for the authenticated workspace. Strict tenant isolation enforced."""
     stmt = (
         select(Lead)
+        .options(selectinload(Lead.company))
         .where(Lead.workspace_id == api_key.workspace_id)
         .order_by(Lead.created_at.desc())
         .offset(offset)
@@ -56,10 +58,10 @@ async def public_list_leads(
             "first_name": l.first_name,
             "last_name": l.last_name,
             "email": l.email,
-            "company_name": l.company_name,
-            "title": l.title,
-            "status": l.status,
-            "score": l.score,
+            "company_name": l.company.name if l.company else None,
+            "title": l.job_title,
+            "status": l.status.value if hasattr(l.status, "value") else str(l.status),
+            "score": l.ai_score or 0,
             "created_at": l.created_at.isoformat(),
         }
         for l in leads
@@ -77,15 +79,18 @@ async def public_create_lead(
         workspace_id=api_key.workspace_id,
         first_name=body.first_name,
         last_name=body.last_name,
+        full_name=f"{body.first_name} {body.last_name}".strip(),
         email=body.email,
-        company_name=body.company_name,
-        title=body.title,
-        status="NEW",
+        job_title=body.title,
+        location=body.location,
+        status=LeadStatus.NEW,
+        metadata_json={"company_name": body.company_name, "industry": body.industry} if (body.company_name or body.industry) else {},
     )
     db.add(lead)
     await db.commit()
     await db.refresh(lead)
 
+    status_str = lead.status.value if hasattr(lead.status, "value") else str(lead.status)
     # Publish LEAD_CREATED event to Event Bus
     await EventBusService.publish_event(
         db=db,
@@ -98,8 +103,8 @@ async def public_create_lead(
             "first_name": lead.first_name,
             "last_name": lead.last_name,
             "email": lead.email,
-            "company_name": lead.company_name,
-            "status": lead.status,
+            "company_name": body.company_name,
+            "status": status_str,
         },
     )
 
@@ -109,7 +114,7 @@ async def public_create_lead(
         "first_name": lead.first_name,
         "last_name": lead.last_name,
         "email": lead.email,
-        "status": lead.status,
+        "status": status_str,
         "created_at": lead.created_at.isoformat(),
     }
 
@@ -160,9 +165,9 @@ async def public_list_campaigns(
             "id": str(c.id),
             "workspace_id": str(c.workspace_id),
             "name": c.name,
-            "status": c.status,
-            "sent_count": c.sent_count,
-            "reply_count": c.reply_count,
+            "status": c.status.value if hasattr(c.status, "value") else str(c.status),
+            "sent_count": c.sent_count or 0,
+            "reply_count": c.replies_count or 0,
             "created_at": c.created_at.isoformat(),
         }
         for c in campaigns
@@ -175,7 +180,12 @@ async def public_list_deals(
     db: AsyncSession = Depends(get_db),
 ):
     """List CRM deals for authenticated workspace."""
-    stmt = select(Deal).where(Deal.workspace_id == api_key.workspace_id).order_by(Deal.created_at.desc())
+    stmt = (
+        select(Deal)
+        .options(selectinload(Deal.stage))
+        .where(Deal.workspace_id == api_key.workspace_id)
+        .order_by(Deal.created_at.desc())
+    )
     res = await db.execute(stmt)
     deals = res.scalars().all()
 
@@ -184,9 +194,12 @@ async def public_list_deals(
             "id": str(d.id),
             "workspace_id": str(d.workspace_id),
             "title": d.title,
-            "amount": d.amount,
-            "stage": d.stage,
-            "status": d.status,
+            "amount": float(d.value or 0.0),
+            "stage": d.stage.name if d.stage else None,
+            "status": (
+                "WON" if (d.stage and "won" in (d.stage.name or "").lower())
+                else ("LOST" if (d.stage and "lost" in (d.stage.name or "").lower()) else "OPEN")
+            ),
             "created_at": d.created_at.isoformat(),
         }
         for d in deals
@@ -200,13 +213,21 @@ async def public_create_deal(
     db: AsyncSession = Depends(get_db),
 ):
     """Create a CRM deal via Public API."""
+    stages = (await db.execute(
+        select(PipelineStage).where(PipelineStage.workspace_id == api_key.workspace_id).order_by(PipelineStage.order_index.asc())
+    )).scalars().all()
+    stage = next((s for s in stages if body.stage and s.name.lower() == body.stage.lower()), None) or (stages[0] if stages else None)
+    if not stage:
+        stage = PipelineStage(workspace_id=api_key.workspace_id, name=body.stage or "Lead", order_index=0)
+        db.add(stage)
+        await db.flush()
+
     deal = Deal(
         workspace_id=api_key.workspace_id,
         title=body.title,
-        amount=body.amount,
-        stage=body.stage or "LEAD",
+        value=body.amount,
+        stage_id=stage.id,
         lead_id=body.lead_id,
-        status="OPEN",
     )
     db.add(deal)
     await db.commit()
@@ -218,15 +239,15 @@ async def public_create_deal(
         event_type="DEAL_CREATED",
         entity_type="DEAL",
         entity_id=deal.id,
-        payload={"deal_id": str(deal.id), "title": deal.title, "amount": deal.amount, "stage": deal.stage},
+        payload={"deal_id": str(deal.id), "title": deal.title, "amount": float(deal.value or 0.0), "stage": stage.name},
     )
 
     return {
         "id": str(deal.id),
         "workspace_id": str(deal.workspace_id),
         "title": deal.title,
-        "amount": deal.amount,
-        "stage": deal.stage,
+        "amount": float(deal.value or 0.0),
+        "stage": stage.name,
         "created_at": deal.created_at.isoformat(),
     }
 

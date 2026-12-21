@@ -7,7 +7,7 @@ from pydantic import BaseModel
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 from app.database import get_db
-from app.middleware.tenant import get_current_user_from_header
+from app.middleware.tenant import get_current_user_from_header, verify_workspace_access
 from app.models.models import SmartList, User
 from app.services.smart_list_service import SmartListService
 
@@ -28,6 +28,8 @@ async def create_smart_list(
     user: User = Depends(get_current_user_from_header),
 ):
     """Create dynamic lead smart list with structured JSON filter rules."""
+    await verify_workspace_access(workspace_id=body.workspace_id, user=user, db=db)
+
     sl = SmartList(
         workspace_id=body.workspace_id,
         name=body.name,
@@ -49,6 +51,8 @@ async def list_smart_lists(
     user: User = Depends(get_current_user_from_header),
 ):
     """List workspace smart lists."""
+    await verify_workspace_access(workspace_id=workspace_id, user=user, db=db)
+
     stmt = select(SmartList).where(SmartList.workspace_id == workspace_id)
     res = await db.execute(stmt)
     lists = res.scalars().all()
@@ -64,6 +68,8 @@ async def get_smart_list_leads(
     user: User = Depends(get_current_user_from_header),
 ):
     """Dynamically evaluate smart list rules against current workspace leads."""
+    await verify_workspace_access(workspace_id=workspace_id, user=user, db=db)
+
     stmt = select(SmartList).where(SmartList.id == list_id, SmartList.workspace_id == workspace_id)
     res = await db.execute(stmt)
     sl = res.scalar_one_or_none()
@@ -74,10 +80,10 @@ async def get_smart_list_leads(
     return [
         {
             "id": str(l.id),
-            "name": f"{l.first_name} {l.last_name}",
+            "name": f"{l.first_name or ''} {l.last_name or ''}".strip() or (l.email or ""),
             "email": l.email,
-            "company": l.company_name,
-            "fit_score": l.fit_score or 0,
+            "company": getattr(l, "company_name", None),
+            "fit_score": l.ai_score or 0,
         }
         for l in leads
     ]

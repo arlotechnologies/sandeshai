@@ -174,7 +174,14 @@ class CampaignSchedulerEngine:
                 step = steps[idx]
                 if step.step_type.value == "WAIT":
                     clead.current_step += 1
-                    clead.next_action_at = now + timedelta(days=step.delay_days or step.delay_value or 1)
+                    wait_unit = (step.delay_unit or "DAYS").upper()
+                    wait_val = step.delay_value if step.delay_value is not None else (step.delay_days or 1)
+                    if wait_unit == "HOURS":
+                        clead.next_action_at = now + timedelta(hours=wait_val)
+                    elif wait_unit == "MINUTES":
+                        clead.next_action_at = now + timedelta(minutes=wait_val)
+                    else:
+                        clead.next_action_at = now + timedelta(days=step.delay_days or wait_val or 1)
                     clead.status = "WAITING"
                     continue
                 if step.step_type.value != "EMAIL":

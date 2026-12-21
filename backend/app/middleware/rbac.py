@@ -2,7 +2,8 @@
 
 import logging
 from typing import Dict, List, Set
-from fastapi import Depends, HTTPException, status
+from uuid import UUID
+from fastapi import Depends, HTTPException, Request, status
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 from app.database import get_db
@@ -65,14 +66,51 @@ def check_permission(role: MemberRole, permission: str) -> bool:
 
 
 def require_permission(permission: str):
-    """FastAPI dependency enforcing centralized RBAC permission authorization."""
+    """FastAPI dependency enforcing centralized RBAC permission authorization.
+
+    Extracts organization_id from path, query, or JSON request body and rejects
+    mismatched query-vs-body organization_id values to prevent IDOR bypasses.
+    """
     async def _permission_checker(
-        organization_id: str,
+        request: Request,
         user: User = Depends(get_current_user_from_header),
         db: AsyncSession = Depends(get_db),
     ) -> MemberRole:
+        query_org = request.query_params.get("organization_id")
+        path_org = request.path_params.get("organization_id")
+        body_org = None
+        if request.method in ("POST", "PUT", "PATCH"):
+            content_type = (request.headers.get("content-type") or "").lower()
+            if "application/json" in content_type:
+                try:
+                    raw_body = await request.json()
+                    if isinstance(raw_body, dict) and raw_body.get("organization_id"):
+                        body_org = str(raw_body["organization_id"])
+                except Exception:
+                    pass
+
+        candidates = [v for v in (path_org, query_org, body_org) if v]
+        if not candidates:
+            raise HTTPException(
+                status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
+                detail="organization_id is required.",
+            )
+        if len(set(candidates)) > 1:
+            raise HTTPException(
+                status_code=status.HTTP_400_BAD_REQUEST,
+                detail="Conflicting organization_id values in request.",
+            )
+
+        try:
+            org_uuid = UUID(candidates[0])
+        except (ValueError, TypeError):
+            raise HTTPException(
+                status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
+                detail="Invalid organization_id UUID format.",
+            )
+
         stmt = select(OrganizationMember).where(
-            OrganizationMember.organization_id == organization_id,
+            OrganizationMember.organization_id == org_uuid,
             OrganizationMember.user_id == user.id,
         )
         res = await db.execute(stmt)

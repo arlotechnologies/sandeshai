@@ -6,9 +6,11 @@ from uuid import UUID
 from fastapi import APIRouter, Depends, HTTPException, Query, Request, status
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
+from app.config import get_settings
 from app.database import get_db
+from app.middleware.api_key_auth import hash_api_key
 from app.middleware.tenant import get_current_user_from_header, verify_workspace_access
-from app.models.models import AuditLog, Event, User, WebhookDelivery, WebhookEndpoint
+from app.models.models import APIKey, AuditLog, Event, User, WebhookDelivery, WebhookEndpoint
 from app.schemas.schemas import WebhookCreatePayload, WebhookEndpointResponse, WebhookUpdatePayload
 from app.services.event_bus import EventBusService
 from app.services.webhook_service import WebhookService
@@ -54,8 +56,9 @@ async def create_webhook(
     """Create a new signed webhook subscription endpoint."""
     await verify_workspace_access(workspace_id=body.workspace_id, user=user, db=db)
 
-    # Validate destination URL for SSRF protection
-    is_safe, reason = WebhookService.is_safe_webhook_url(body.url, allow_localhost_dev=True)
+    # Validate destination URL for SSRF protection (loopback allowed only in dev/debug)
+    is_dev = get_settings().debug and get_settings().env_name.lower() == "development"
+    is_safe, reason = WebhookService.is_safe_webhook_url(body.url, allow_localhost_dev=is_dev)
     if not is_safe:
         raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=f"SSRF Protection: {reason}")
 
@@ -114,7 +117,7 @@ async def test_webhook_delivery(
         event_type="WEBHOOK_TEST",
         workspace_id=str(ep.workspace_id),
         payload={"message": "This is a test webhook payload from Nexsas Outreach Engine."},
-        allow_dev_localhost=True,
+        allow_dev_localhost=(get_settings().debug and get_settings().env_name.lower() == "development"),
     )
 
     delivery = WebhookDelivery(
@@ -141,23 +144,35 @@ async def receive_incoming_webhook(
     request: Request,
     db: AsyncSession = Depends(get_db),
 ):
-    """Authenticated incoming webhook receiver endpoint for external integrations."""
+    """Authenticated incoming webhook receiver validated by active API key token or n8n webhook secret."""
+    import hmac
+    settings = get_settings()
     try:
         body_json = await request.json()
     except Exception:
         raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="Invalid JSON payload")
 
-    workspace_id_str = body_json.get("workspace_id")
-    if not workspace_id_str:
-        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="Missing workspace_id in webhook payload")
+    # Resolve workspace from hashed API key token (never trust raw workspace_id unauthenticated)
+    token_hash = hash_api_key(token)
+    api_key_row = (await db.execute(
+        select(APIKey).where(APIKey.key_hash == token_hash, APIKey.status == "ACTIVE")
+    )).scalar_one_or_none()
 
-    try:
-        ws_id = UUID(str(workspace_id_str))
-    except Exception:
-        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="Invalid workspace_id format")
+    if api_key_row:
+        ws_id = api_key_row.workspace_id
+    elif settings.n8n_webhook_secret and settings.n8n_webhook_secret != "change-me" and hmac.compare_digest(token, settings.n8n_webhook_secret):
+        workspace_id_str = body_json.get("workspace_id")
+        if not workspace_id_str:
+            raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="Missing workspace_id in webhook payload")
+        try:
+            ws_id = UUID(str(workspace_id_str))
+        except Exception:
+            raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="Invalid workspace_id format")
+    else:
+        raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="Invalid or inactive webhook token")
 
     event_type = body_json.get("event_type", "INCOMING_WEBHOOK")
-    idempotency_key = body_json.get("idempotency_key") or f"inc_wh_{token}_{secrets.token_hex(8)}"
+    idempotency_key = body_json.get("idempotency_key") or f"inc_wh_{token_hash[:12]}_{secrets.token_hex(8)}"
 
     event = await EventBusService.publish_event(
         db=db,

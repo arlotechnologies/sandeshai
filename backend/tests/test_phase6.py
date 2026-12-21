@@ -68,8 +68,9 @@ class TestPhase6AutomationsAndSecurity(unittest.TestCase):
         safe, reason = WebhookService.is_safe_webhook_url("http://169.254.169.254/latest/meta-data/", allow_localhost_dev=False)
         self.assertFalse(safe)
 
-        # 4. Valid Public HTTPS Destination -> ALLOWED
-        safe, reason = WebhookService.is_safe_webhook_url("https://customer-api.acme-corp.com/hooks", allow_localhost_dev=False)
+        # 4. Valid Public HTTPS Destination -> ALLOWED (mock DNS to public IP so test is deterministic offline)
+        with patch("socket.getaddrinfo", return_value=[(2, 1, 6, "", ("93.184.216.34", 0))]):
+            safe, reason = WebhookService.is_safe_webhook_url("https://customer-api.acme-corp.com/hooks", allow_localhost_dev=False)
         self.assertTrue(safe)
 
     def test_api_key_sha256_hashing_consistency(self):

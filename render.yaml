@@ -1,0 +1,155 @@
+# Render Blueprint — Sandesh AI Backend (FastAPI + Celery + PostgreSQL + Key Value/Redis)
+# Connect the frontend on Vercel and set BACKEND_URL / NEXT_PUBLIC_API_URL to this service's URL.
+#
+# Required secret env vars prompted by Render on first deploy (sync: false):
+#   APP_URL, BACKEND_URL, ALLOWED_CORS_ORIGINS, ENCRYPTION_KEY, GROQ_API_KEY,
+#   N8N_WEBHOOK_SECRET, BULK_SMTP_HOST, BULK_SMTP_USERNAME, BULK_SMTP_PASSWORD
+
+services:
+  - type: web
+    name: sandesh-api
+    runtime: docker
+    plan: starter
+    rootDir: backend
+    dockerfilePath: ./Dockerfile.prod
+    healthCheckPath: /api/v1/health/ready
+    envVars:
+      - key: ENV_NAME
+        value: production
+      - key: DEBUG
+        value: "false"
+      - key: PORT
+        value: "10000"
+      - key: WEB_CONCURRENCY
+        value: "2"
+      - key: EMAIL_MODE
+        value: production
+      - key: BULK_INLINE_WORKER
+        value: "false"
+      - key: DATABASE_URL
+        fromDatabase:
+          name: sandesh-postgres
+          property: connectionString
+      - key: DATABASE_URL_SYNC
+        fromDatabase:
+          name: sandesh-postgres
+          property: connectionString
+      - key: VALKEY_URL
+        fromService:
+          type: keyvalue
+          name: sandesh-valkey
+          property: connectionString
+      - key: RATE_LIMIT_REDIS_URL
+        fromService:
+          type: keyvalue
+          name: sandesh-valkey
+          property: connectionString
+      - key: AUTH_SECRET
+        generateValue: true
+      - key: ENCRYPTION_KEY
+        sync: false
+      - key: APP_URL
+        sync: false
+      - key: BACKEND_URL
+        sync: false
+      - key: ALLOWED_CORS_ORIGINS
+        sync: false
+      - key: GROQ_API_KEY
+        sync: false
+      - key: GROQ_MODEL
+        value: openai/gpt-oss-120b
+      - key: N8N_URL
+        value: ""
+      - key: N8N_WEBHOOK_SECRET
+        sync: false
+      # Amazon SES / Resend / SMTP relay settings
+      - key: BULK_SMTP_HOST
+        sync: false
+      - key: BULK_SMTP_PORT
+        value: "587"
+      - key: BULK_SMTP_USERNAME
+        sync: false
+      - key: BULK_SMTP_PASSWORD
+        sync: false
+      - key: BULK_SMTP_ENCRYPTION
+        value: TLS
+      - key: BULK_RATE_PER_SECOND
+        value: "14"
+      - key: BULK_CONNECTIONS
+        value: "4"
+      # Optional Stripe billing
+      - key: BILLING_PROVIDER
+        value: mock
+      - key: STRIPE_SECRET_KEY
+        sync: false
+      - key: STRIPE_WEBHOOK_SECRET
+        sync: false
+
+  - type: worker
+    name: sandesh-worker
+    runtime: docker
+    plan: starter
+    rootDir: backend
+    dockerfilePath: ./Dockerfile.prod
+    dockerCommand: celery -A app.worker worker --beat --loglevel=info --concurrency=2
+    envVars:
+      - key: ENV_NAME
+        value: production
+      - key: DEBUG
+        value: "false"
+      - key: EMAIL_MODE
+        value: production
+      - key: BULK_INLINE_WORKER
+        value: "false"
+      - key: DATABASE_URL
+        fromDatabase:
+          name: sandesh-postgres
+          property: connectionString
+      - key: DATABASE_URL_SYNC
+        fromDatabase:
+          name: sandesh-postgres
+          property: connectionString
+      - key: VALKEY_URL
+        fromService:
+          type: keyvalue
+          name: sandesh-valkey
+          property: connectionString
+      - key: AUTH_SECRET
+        fromService:
+          type: web
+          name: sandesh-api
+          envVarKey: AUTH_SECRET
+      - key: ENCRYPTION_KEY
+        sync: false
+      - key: APP_URL
+        sync: false
+      - key: BACKEND_URL
+        sync: false
+      - key: GROQ_API_KEY
+        sync: false
+      - key: GROQ_MODEL
+        value: openai/gpt-oss-120b
+      - key: N8N_WEBHOOK_SECRET
+        sync: false
+      - key: BULK_SMTP_HOST
+        sync: false
+      - key: BULK_SMTP_PORT
+        value: "587"
+      - key: BULK_SMTP_USERNAME
+        sync: false
+      - key: BULK_SMTP_PASSWORD
+        sync: false
+      - key: BULK_SMTP_ENCRYPTION
+        value: TLS
+
+  - type: keyvalue
+    name: sandesh-valkey
+    plan: free
+    maxmemoryPolicy: allkeys-lru
+    ipAllowList: []
+
+databases:
+  - name: sandesh-postgres
+    plan: basic-256mb
+    databaseName: nexsas
+    user: nexsas

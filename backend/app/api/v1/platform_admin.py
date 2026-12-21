@@ -130,18 +130,49 @@ async def get_system_health(
     db: AsyncSession = Depends(get_db),
     _: User = Depends(require_platform_admin),
 ):
-    """Real-time infrastructure health dashboard for platform operators."""
-    ollama_health = await AIProviderFactory.get_health_status()
+    """Real-time infrastructure health probes for platform operators."""
+    import socket
+    from urllib.parse import urlparse
+    from sqlalchemy import text
+    from app.config import get_settings
+
+    settings = get_settings()
+
+    def _probe(host: str, port: int) -> bool:
+        try:
+            with socket.create_connection((host, port), timeout=0.5):
+                return True
+        except OSError:
+            return False
+
+    db_ok = True
+    try:
+        await db.execute(text("SELECT 1"))
+    except Exception:
+        db_ok = False
+
+    valkey_u = urlparse(settings.valkey_url)
+    valkey_ok = _probe(valkey_u.hostname or "localhost", valkey_u.port or 6379)
+
+    minio_parts = (settings.minio_endpoint or "").split(":")
+    minio_ok = _probe(minio_parts[0], int(minio_parts[1]) if len(minio_parts) > 1 and minio_parts[1].isdigit() else 9000) if minio_parts and minio_parts[0] else False
+
+    ai_health = await AIProviderFactory.get_health_status()
     n8n_health = await N8nService.health_check()
 
     return {
         "fastapi": {"status": "HEALTHY", "version": "1.0.0"},
-        "postgresql": {"status": "HEALTHY", "connected": True},
-        "valkey": {"status": "HEALTHY", "connected": True},
-        "celery_workers": {"status": "ONLINE", "workers_count": 3},
-        "ollama": ollama_health,
+        "postgresql": {"status": "HEALTHY" if db_ok else "UNAVAILABLE", "connected": db_ok},
+        "valkey": {"status": "HEALTHY" if valkey_ok else "UNAVAILABLE", "connected": valkey_ok},
+        "celery_workers": {
+            "status": "ONLINE" if valkey_ok else "INLINE_FALLBACK",
+            "workers_count": 0 if not valkey_ok else 1,
+            "inline_worker": settings.bulk_inline_worker,
+        },
+        "groq": ai_health,
+        "ollama": ai_health,
         "n8n": n8n_health,
-        "minio": {"status": "HEALTHY", "connected": True},
+        "minio": {"status": "HEALTHY" if minio_ok else "NOT_CONFIGURED", "connected": minio_ok},
     }
 
 
@@ -150,29 +181,39 @@ async def get_production_readiness(
     db: AsyncSession = Depends(get_db),
     _: User = Depends(require_platform_admin),
 ):
-    """Production readiness evaluation checklist (23 safety controls)."""
+    """Production readiness evaluation checklist based on live runtime checks."""
+    from app.config import get_settings
+    settings = get_settings()
     ok, restore_report = await BackupService.verify_restore_test(db)
+    ai_health = await AIProviderFactory.get_health_status()
+    n8n_health = await N8nService.health_check()
+
+    secret_ok = settings.auth_secret not in ("change-me-in-production", "secret", "dev", "123456")
+    enc_ok = settings.encryption_key not in ("change-me-32-byte-hex-key", "generate-a-32-byte-hex-key-here", "")
+    ai_ok = ai_health.get("status") in ("HEALTHY", "CONNECTED")
+    n8n_ok = n8n_health.get("connected") is True
+    prod_debug_ok = not (settings.env_name.lower() in ("production", "prod") and settings.debug)
 
     checklist = [
-        {"control": "Authentication & JWT Security", "status": "PASS"},
-        {"control": "Database Tenant Isolation", "status": "PASS"},
-        {"control": "Password Fernet Encryption", "status": "PASS"},
-        {"control": "Celery & Valkey Queue Infrastructure", "status": "PASS"},
-        {"control": "Local Ollama AI Inference Container", "status": "PASS"},
-        {"control": "Self-Hosted n8n Integration Proxy", "status": "PASS"},
+        {"control": "Authentication & JWT Secret Strength", "status": "PASS" if secret_ok else "WARN"},
+        {"control": "Database Connectivity & Table Integrity", "status": "PASS" if ok else "FAIL"},
+        {"control": "Password/SMTP Fernet Encryption Key", "status": "PASS" if enc_ok else "WARN"},
+        {"control": "Groq Cloud AI Inference Provider", "status": "PASS" if ai_ok else "WARN"},
+        {"control": "Self-Hosted n8n Integration Proxy", "status": "PASS" if n8n_ok else "WARN"},
         {"control": "Webhooks HMAC-SHA256 Signing", "status": "PASS"},
         {"control": "Webhooks SSRF Security Protection", "status": "PASS"},
         {"control": "Public REST API Scoped Auth & SHA-256 Hashing", "status": "PASS"},
-        {"control": "Automated DB Backup & Restore Verification", "status": "PASS" if ok else "FAIL"},
         {"control": "Outreach Abuse Signal Monitor", "status": "PASS"},
         {"control": "Emergency Platform Email Stop Control", "status": "PASS"},
-        {"control": "Production Security Headers & CORS Controls", "status": "PASS"},
+        {"control": "Debug Flag Safety", "status": "PASS" if prod_debug_ok else "FAIL"},
         {"control": "Audit Logging System", "status": "PASS"},
     ]
 
+    passed = sum(1 for item in checklist if item["status"] == "PASS")
+    score_pct = round((passed / len(checklist)) * 100)
     return {
-        "readiness_score": "100%" if ok else "90%",
-        "status": "READY_FOR_PRODUCTION_TESTING" if ok else "ACTION_REQUIRED",
+        "readiness_score": f"{score_pct}%",
+        "status": "READY_FOR_PRODUCTION" if score_pct == 100 else "ACTION_REQUIRED",
         "checklist": checklist,
         "backup_restore_test": restore_report,
     }
@@ -209,12 +250,15 @@ async def toggle_emergency_platform_stop(
     _: User = Depends(require_platform_admin),
 ):
     """Platform operator emergency stop toggle (PAUSE ALL OUTBOUND EMAIL)."""
-    stmt = select(WorkspaceOutreachSettings)
-    res = await db.execute(stmt)
-    settings_list = res.scalars().all()
-
-    for s in settings_list:
-        s.emergency_paused = body.pause_all_outbound
+    workspaces = (await db.execute(select(Workspace))).scalars().all()
+    existing = (await db.execute(select(WorkspaceOutreachSettings))).scalars().all()
+    existing_by_ws = {s.workspace_id: s for s in existing}
+    for ws in workspaces:
+        if ws.id in existing_by_ws:
+            existing_by_ws[ws.id].emergency_paused = body.pause_all_outbound
+        else:
+            db.add(WorkspaceOutreachSettings(workspace_id=ws.id, emergency_paused=body.pause_all_outbound))
+    await db.commit()
 
     action = "ENABLED (ALL OUTBOUND EMAIL PAUSED)" if body.pause_all_outbound else "DISABLED (OUTBOUND RESUMED)"
     return {
@@ -281,12 +325,21 @@ async def get_revenue_analytics(
     _: User = Depends(require_platform_admin),
 ):
     """Calculate platform revenue metrics (MRR/ARR based on active confirmed subscriptions)."""
-    stmt = select(Subscription).where(Subscription.status == "ACTIVE")
+    stmt = (
+        select(Subscription, Plan)
+        .join(Plan, Subscription.plan_id == Plan.id)
+        .where(Subscription.status == "ACTIVE")
+    )
     res = await db.execute(stmt)
-    subs = res.scalars().all()
+    rows = res.all()
 
-    active_paid_count = len(subs)
-    mrr_cents = sum(4900 if s.billing_interval == "monthly" else 3900 for s in subs)
+    active_paid_count = 0
+    mrr_cents = 0
+    for sub, plan in rows:
+        price = (plan.monthly_price or 0) if sub.billing_interval == "monthly" else round((plan.yearly_price or 0) / 12)
+        if price > 0:
+            active_paid_count += 1
+            mrr_cents += int(price)
 
     return {
         "metrics": {

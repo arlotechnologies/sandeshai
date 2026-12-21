@@ -161,7 +161,7 @@ export default function CRMPage() {
     );
 
     try {
-      await moveDealStage(dealId, targetStageId);
+      await moveDealStage(dealId, targetStageId, workspaceId);
       toast.success('Deal moved', `${deal.title} → ${targetStage.name}`);
     } catch (err: unknown) {
       setDeals(previousDeals);
@@ -174,7 +174,7 @@ export default function CRMPage() {
     const previousDeals = deals;
     setDeals((prev) => prev.filter((d) => d.id !== deal.id));
     try {
-      await deleteDeal(deal.id);
+      await deleteDeal(deal.id, workspaceId);
       toast.info('Opportunity removed', deal.title);
     } catch (err: unknown) {
       setDeals(previousDeals);

@@ -76,6 +76,20 @@ export function markOnboardingCompleted() {
   localStorage.setItem(ONBOARDING_KEY, 'true');
 }
 
+export async function resolveActiveOrganizationId(): Promise<string> {
+  const session = getLocalSession();
+  if (session?.organizationId) return session.organizationId;
+  try {
+    const orgs = await apiRequest<{ id: string }[]>('/organizations');
+    if (orgs?.length > 0) {
+      return orgs[0].id;
+    }
+  } catch {
+    // ignore if unauthenticated
+  }
+  return '';
+}
+
 export async function resolveActiveWorkspaceId(): Promise<string> {
   if (typeof window !== 'undefined') {
     const stored = localStorage.getItem('nexsas_workspace_id');

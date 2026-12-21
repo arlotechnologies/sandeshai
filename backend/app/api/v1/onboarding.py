@@ -1,6 +1,7 @@
 """Onboarding API routes."""
 
 import re
+import uuid
 from fastapi import APIRouter, Depends
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -37,37 +38,20 @@ async def submit_onboarding(
     user.name = body.full_name
     user.role_in_app = body.role
 
-    # 2. Check if organization already exists or create new
-    org_slug = slugify(body.company_name)
-    stmt = select(Organization).where(Organization.slug == org_slug)
-    res = await db.execute(stmt)
-    org = res.scalar_one_or_none()
+    # 2. Always create a new isolated organization owned by the onboarding user (never auto-join by slug)
+    base_slug = slugify(body.company_name) or "organization"
+    existing_org = (await db.execute(select(Organization).where(Organization.slug == base_slug))).scalar_one_or_none()
+    org_slug = f"{base_slug}-{uuid.uuid4().hex[:6]}" if existing_org else base_slug
+    org = Organization(name=body.company_name, slug=org_slug)
+    db.add(org)
+    await db.flush()
 
-    if not org:
-        org = Organization(name=body.company_name, slug=org_slug)
-        db.add(org)
-        await db.flush()
-
-        member = OrganizationMember(
-            organization_id=org.id,
-            user_id=user.id,
-            role=MemberRole.OWNER,
-        )
-        db.add(member)
-    else:
-        # Check membership
-        m_stmt = select(OrganizationMember).where(
-            OrganizationMember.organization_id == org.id,
-            OrganizationMember.user_id == user.id,
-        )
-        m_res = await db.execute(m_stmt)
-        if not m_res.scalar_one_or_none():
-            member = OrganizationMember(
-                organization_id=org.id,
-                user_id=user.id,
-                role=MemberRole.MEMBER,
-            )
-            db.add(member)
+    member = OrganizationMember(
+        organization_id=org.id,
+        user_id=user.id,
+        role=MemberRole.OWNER,
+    )
+    db.add(member)
 
     # 3. Create or update OrganizationProfile
     p_stmt = select(OrganizationProfile).where(OrganizationProfile.organization_id == org.id)

@@ -2,8 +2,15 @@
 
 import { Fragment, useEffect, useState } from 'react';
 import RevealAnimation from '@/src/components/animation/reveal-animation';
-import { getActiveWorkspaceId } from '@/src/lib/auth-helpers';
+import { resolveActiveWorkspaceId } from '@/src/lib/auth-helpers';
 import { EmailLog, EmailStats, emailEvents, emailStats, listEmailLogs } from '@/src/lib/api/emailPlatform';
+
+function formatTimestamp(ts?: string | null) {
+  if (!ts) return '';
+  const hasTz = /[zZ]|[+-]\d\d:\d\d$/.test(ts);
+  const d = new Date(hasTz ? ts : `${ts}Z`);
+  return Number.isNaN(d.getTime()) ? ts : d.toLocaleString();
+}
 
 const STATUSES = ['', 'QUEUED', 'SENDING', 'SENT', 'DELIVERED', 'BOUNCED', 'FAILED'];
 const tone: Record<string, string> = {
@@ -20,7 +27,7 @@ function Stat({ label, value, warn }: { label: string; value: string | number; w
 }
 
 export default function EmailLogsPage() {
-  const workspaceId = getActiveWorkspaceId();
+  const [workspaceId, setWorkspaceId] = useState('');
   const [logs, setLogs] = useState<EmailLog[]>([]);
   const [stats, setStats] = useState<EmailStats | null>(null);
   const [status, setStatus] = useState('');
@@ -32,11 +39,14 @@ export default function EmailLogsPage() {
 
   async function load() {
     try {
-      const [l, s] = await Promise.all([listEmailLogs(workspaceId, { status, q, limit: 100 }), emailStats(workspaceId, days)]);
+      const wsId = workspaceId || (await resolveActiveWorkspaceId());
+      if (wsId && wsId !== workspaceId) setWorkspaceId(wsId);
+      if (!wsId) return;
+      const [l, s] = await Promise.all([listEmailLogs(wsId, { status, q, limit: 100 }), emailStats(wsId, days)]);
       setLogs(l); setStats(s); setError('');
-    } catch (e: any) { setError(e?.message || 'Could not load email logs'); }
+    } catch (e: unknown) { setError(e instanceof Error ? e.message : 'Could not load email logs'); }
   }
-  useEffect(() => { load(); const t = setInterval(load, 15000); return () => clearInterval(t); }, [status, days]);
+  useEffect(() => { load(); const t = setInterval(load, 15000); return () => clearInterval(t); }, [status, days, q, workspaceId]);
 
   async function toggle(id: string) {
     if (selected === id) return setSelected(null);
@@ -93,14 +103,14 @@ export default function EmailLogsPage() {
                       <td className="pr-3 text-white/90 max-w-[200px] truncate">{l.to_email}</td>
                       <td className="pr-3 text-white/70 max-w-[280px] truncate">{l.subject}</td>
                       <td className="pr-3 text-white/70">{l.open_count}</td><td className="pr-3 text-white/70">{l.click_count}</td>
-                      <td className="text-white/50">{l.created_at ? new Date(l.created_at + 'Z').toLocaleString() : ''}</td>
+                      <td className="text-white/50">{formatTimestamp(l.created_at)}</td>
                     </tr>
                     {selected === l.id && (
                       <tr className="bg-background-6"><td colSpan={6} className="p-3 space-y-1">
                         <div className="text-white/50">From {l.from_email} · attempts {l.attempt_count}{l.category ? ` · ${l.category}` : ''}</div>
                         {l.failure_message && <div className="text-red-300">{l.failure_code}: {l.failure_message}</div>}
                         {events.length === 0 ? <div className="text-white/40">No events yet.</div> : events.map((e, i) => (
-                          <div key={i} className="text-white/80">{new Date(e.created_at + 'Z').toLocaleString()} — <span className="text-opai-cyan">{e.type}</span></div>))}
+                          <div key={i} className="text-white/80">{formatTimestamp(e.created_at)} — <span className="text-opai-cyan">{e.type}</span></div>))}
                       </td></tr>
                     )}
                   </Fragment>

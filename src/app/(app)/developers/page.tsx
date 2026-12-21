@@ -4,7 +4,7 @@ import Link from 'next/link';
 import { useState } from 'react';
 import RevealAnimation from '@/src/components/animation/reveal-animation';
 
-const API = process.env.NEXT_PUBLIC_API_URL || 'http://localhost:8001/api/v1';
+const API = process.env.NEXT_PUBLIC_API_URL || 'http://localhost:8000/api/v1';
 
 const SNIPPETS: Record<string, (k: string) => string> = {
   curl: (k) => `curl -X POST ${API}/emails \\

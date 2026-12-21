@@ -7,10 +7,11 @@ from fastapi import APIRouter, Depends, HTTPException, Query, status
 from pydantic import BaseModel, EmailStr
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
+from app.config import get_settings
 from app.database import get_db
-from app.middleware.rbac import require_permission
+from app.middleware.rbac import check_permission, require_permission
 from app.middleware.tenant import get_current_user_from_header
-from app.models.models import MemberRole, OrganizationInvitation, User
+from app.models.models import MemberRole, OrganizationInvitation, OrganizationMember, User
 from app.services.team_service import TeamService
 
 router = APIRouter(prefix="/invitations", tags=["Team Invitations"])
@@ -72,7 +73,7 @@ async def invite_member(
         invited_by_user_id=user.id,
     )
 
-    invitation_link = f"http://localhost:3000/invite/accept?token={raw_token}"
+    invitation_link = f"{get_settings().app_url.rstrip('/')}/invite/accept?token={raw_token}"
 
     return {
         "id": str(invitation.id),
@@ -97,6 +98,15 @@ async def revoke_invitation(
     inv = res.scalar_one_or_none()
     if not inv:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Invitation not found")
+
+    mem = (await db.execute(
+        select(OrganizationMember).where(
+            OrganizationMember.organization_id == inv.organization_id,
+            OrganizationMember.user_id == user.id,
+        )
+    )).scalar_one_or_none()
+    if not mem or not check_permission(mem.role, "members:invite"):
+        raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="Access Denied: cannot revoke invitation for this organization.")
 
     inv.revoked_at = datetime.utcnow()
     await db.commit()

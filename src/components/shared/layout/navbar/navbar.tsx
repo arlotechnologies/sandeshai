@@ -99,7 +99,7 @@ const NavbarInner = () => {
 
           {/* Authenticated Navigation */}
           <Show when="signed-in">
-            <ul className="relative hidden items-center gap-4 lg:gap-5 xl:flex">
+            <ul className="relative hidden items-center gap-4 lg:flex lg:gap-5">
               {AUTH_NAV_ITEMS.map(({ label, href }) => (
                 <li key={label} className="nav-link-item group/nav-item relative py-2">
                   <div className="pointer-events-none absolute inset-0">

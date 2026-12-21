@@ -5,7 +5,8 @@ import Link from 'next/link';
 import RevealAnimation from '@/src/components/animation/reveal-animation';
 import EmptyState from '@/src/components/app/empty-state/empty-state';
 import { activateAutomation, getAutomations, pauseAutomation } from '@/src/lib/api/automations';
-import { getActiveWorkspaceId } from '@/src/lib/auth-helpers';
+import { resolveActiveWorkspaceId } from '@/src/lib/auth-helpers';
+import { useToast } from '@/src/context/ToastContext';
 import { ZapIcon, PlusIcon, RefreshCwIcon } from '@/src/components/shared/icons/untitled-icons';
 
 const STATUS_STYLES: Record<string, string> = {
@@ -20,6 +21,7 @@ const STATUS_STYLES: Record<string, string> = {
 };
 
 export default function AutomationsPage() {
+  const toast = useToast();
   const [filter, setFilter] = useState<'ALL' | 'ACTIVE' | 'PAUSED' | 'DRAFT' | 'ERROR'>('ALL');
   const [automations, setAutomations] = useState<any[]>([]);
   const [loading, setLoading] = useState(true);
@@ -31,7 +33,12 @@ export default function AutomationsPage() {
   async function fetchAutomations() {
     try {
       setLoading(true);
-      const data = await getAutomations(getActiveWorkspaceId());
+      const wsId = await resolveActiveWorkspaceId();
+      if (!wsId) {
+        setAutomations([]);
+        return;
+      }
+      const data = await getAutomations(wsId);
       setAutomations(data || []);
     } catch {
       setAutomations([]);
@@ -49,14 +56,8 @@ export default function AutomationsPage() {
         await activateAutomation(auto.id);
       }
       fetchAutomations();
-    } catch {
-      setAutomations((prev) =>
-        prev.map((item) =>
-          item.id === auto.id
-            ? { ...item, status: isCurrentlyActive ? 'PAUSED' : 'ACTIVE' }
-            : item
-        )
-      );
+    } catch (err: unknown) {
+      toast.error('Status update failed', err instanceof Error ? err.message : 'Could not update automation.');
     }
   }
 

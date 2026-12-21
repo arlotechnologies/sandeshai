@@ -24,6 +24,7 @@ const isPublicRoute = createRouteMatcher([
   '/api/auth/sync(.*)',
   '/api/asli-mail(.*)',
   '/api/admin/verify(.*)',
+  '/invite/accept(.*)',
 ]);
 
 export default clerkMiddleware(async (auth, request) => {

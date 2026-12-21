@@ -484,15 +484,16 @@ async def bulk_lead_actions(
     updated_count = 0
 
     if body.action == "change_status" and body.status:
+        new_status = LeadStatus(body.status.upper())
         for lead in leads:
             old_s = lead.status
-            lead.status = body.status.upper()
+            lead.status = new_status
             db.add(LeadActivity(
                 workspace_id=body.workspace_id,
                 lead_id=lead.id,
                 actor_user_id=user.id,
                 type="STATUS_CHANGED",
-                description=f"Bulk status update to {body.status.upper()}",
+                description=f"Bulk status update to {new_status.value}",
             ))
             updated_count += 1
 
@@ -580,6 +581,7 @@ async def analyze_lead_endpoint(
     user: User = Depends(get_current_user_from_header),
 ):
     """Run hybrid deterministic + AI lead scoring and qualification."""
+    await verify_workspace_access(workspace_id=workspace_id, user=user, db=db)
     intel_svc = IntelligenceService()
     try:
         intel = await intel_svc.analyze_lead(
@@ -602,6 +604,7 @@ async def get_lead_intelligence_endpoint(
     user: User = Depends(get_current_user_from_header),
 ):
     """Retrieve existing lead intelligence and fit score."""
+    await verify_workspace_access(workspace_id=workspace_id, user=user, db=db)
     stmt = select(LeadIntelligence).where(LeadIntelligence.lead_id == lead_id, LeadIntelligence.workspace_id == workspace_id)
     res = await db.execute(stmt)
     intel = res.scalar_one_or_none()
@@ -620,6 +623,7 @@ async def personalize_lead_endpoint(
     user: User = Depends(get_current_user_from_header),
 ):
     """Generate grounded personalization talking points and openers."""
+    await verify_workspace_access(workspace_id=workspace_id, user=user, db=db)
     pers_svc = PersonalizationService()
     try:
         res = await pers_svc.generate_personalization(
@@ -642,6 +646,7 @@ async def generate_email_draft_endpoint(
     user: User = Depends(get_current_user_from_header),
 ):
     """Generate editable cold email draft with safety flags against hallucinated relationships."""
+    await verify_workspace_access(workspace_id=workspace_id, user=user, db=db)
     pers_svc = PersonalizationService()
     try:
         draft = await pers_svc.generate_email_draft(
@@ -666,6 +671,7 @@ async def batch_analyze_leads(
     user: User = Depends(get_current_user_from_header),
 ):
     """Batch analyze multiple leads for qualification."""
+    await verify_workspace_access(workspace_id=body.workspace_id, user=user, db=db)
     intel_svc = IntelligenceService()
     processed = 0
     failed = 0

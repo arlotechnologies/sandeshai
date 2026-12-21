@@ -5,7 +5,7 @@ from fastapi import APIRouter, Depends, HTTPException, Query, status
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 from app.database import get_db
-from app.middleware.tenant import get_current_user_from_header
+from app.middleware.tenant import get_current_user_from_header, verify_workspace_access
 from app.models.models import User, WorkspaceOffering
 from app.schemas.schemas import WorkspaceOfferingPayload, WorkspaceOfferingResponse
 
@@ -19,6 +19,7 @@ async def get_business_offering(
     user: User = Depends(get_current_user_from_header),
 ):
     """Get the workspace offering and product positioning profile."""
+    await verify_workspace_access(workspace_id=workspace_id, user=user, db=db)
     stmt = select(WorkspaceOffering).where(WorkspaceOffering.workspace_id == workspace_id)
     res = await db.execute(stmt)
     offering = res.scalar_one_or_none()
@@ -47,6 +48,7 @@ async def update_business_offering(
     user: User = Depends(get_current_user_from_header),
 ):
     """Update workspace business offering profile."""
+    await verify_workspace_access(workspace_id=body.workspace_id, user=user, db=db)
     stmt = select(WorkspaceOffering).where(WorkspaceOffering.workspace_id == body.workspace_id)
     res = await db.execute(stmt)
     offering = res.scalar_one_or_none()

@@ -8,12 +8,14 @@ import { CardSkeleton } from '@/src/components/app/loading-skeleton/loading-skel
 import { getCompany, Company, analyzeCompany, CompanyIntelligence, getCompanyIntelligence } from '@/src/lib/api/companies';
 import { getLeads, Lead } from '@/src/lib/api/leads';
 import { SparklesIcon, BuildingIcon, UsersIcon } from '@/src/components/shared/icons/untitled-icons';
-import { getActiveWorkspaceId } from '@/src/lib/auth-helpers';
+import { resolveActiveWorkspaceId } from '@/src/lib/auth-helpers';
+import { useToast } from '@/src/context/ToastContext';
 
 export default function CompanyDetailPage({ params }: { params: Promise<{ id: string }> }) {
   const resolvedParams = use(params);
   const companyId = resolvedParams.id;
-  const workspaceId = getActiveWorkspaceId();
+  const toast = useToast();
+  const [workspaceId, setWorkspaceId] = useState('');
 
   const [company, setCompany] = useState<Company | null>(null);
   const [companyLeads, setCompanyLeads] = useState<Lead[]>([]);
@@ -26,14 +28,20 @@ export default function CompanyDetailPage({ params }: { params: Promise<{ id: st
     async function loadData() {
       try {
         setLoading(true);
-        const compData = await getCompany(companyId);
+        const wsId = await resolveActiveWorkspaceId();
+        if (!isMounted || !wsId) {
+          if (isMounted) setCompany(null);
+          return;
+        }
+        setWorkspaceId(wsId);
+        const compData = await getCompany(companyId, wsId);
         if (!isMounted) return;
         setCompany(compData);
 
         // Fetch company leads and intelligence in parallel
         Promise.all([
-          getCompanyIntelligence(workspaceId, companyId).catch(() => null),
-          getLeads(workspaceId).catch(() => ({ items: [] })),
+          getCompanyIntelligence(wsId, companyId).catch(() => null),
+          getLeads(wsId).catch(() => ({ items: [] })),
         ]).then(([intelData, leadsRes]) => {
           if (!isMounted) return;
           setCIntel(intelData);
@@ -55,15 +63,17 @@ export default function CompanyDetailPage({ params }: { params: Promise<{ id: st
     return () => {
       isMounted = false;
     };
-  }, [companyId, workspaceId]);
+  }, [companyId]);
 
   async function handleAnalyzeCompany() {
+    if (!workspaceId) return;
     setAnalyzing(true);
     try {
       const data = await analyzeCompany(workspaceId, companyId);
       setCIntel(data);
-    } catch (e: any) {
-      alert(`Company analysis failed: ${e?.message || 'Error occurred'}`);
+      toast.success('Analysis complete', 'Company intelligence updated.');
+    } catch (e: unknown) {
+      toast.error('Company analysis failed', e instanceof Error ? e.message : 'Error occurred');
     } finally {
       setAnalyzing(false);
     }

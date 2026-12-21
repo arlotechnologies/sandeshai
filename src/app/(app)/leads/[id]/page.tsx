@@ -21,7 +21,8 @@ import {
   personalizeLead,
   PersonalizationResult,
 } from '@/src/lib/api/leads';
-import { getActiveWorkspaceId } from '@/src/lib/auth-helpers';
+import { resolveActiveWorkspaceId } from '@/src/lib/auth-helpers';
+import { useToast } from '@/src/context/ToastContext';
 import {
   SparklesIcon,
   UserIcon,
@@ -34,7 +35,8 @@ import {
 export default function LeadDetailPage({ params }: { params: Promise<{ id: string }> }) {
   const resolvedParams = use(params);
   const leadId = resolvedParams.id;
-  const workspaceId = getActiveWorkspaceId();
+  const toast = useToast();
+  const [workspaceId, setWorkspaceId] = useState('');
 
   const [lead, setLead] = useState<Lead | null>(null);
   const [loading, setLoading] = useState(true);
@@ -61,14 +63,20 @@ export default function LeadDetailPage({ params }: { params: Promise<{ id: strin
   const loadLeadData = async () => {
     try {
       setLoading(true);
-      const leadData = await getLead(leadId);
+      const wsId = workspaceId || (await resolveActiveWorkspaceId());
+      setWorkspaceId(wsId);
+      if (!wsId) {
+        setLead(null);
+        return;
+      }
+      const leadData = await getLead(leadId, wsId);
       setLead(leadData);
 
       // Load related data asynchronously
       Promise.all([
-        getLeadIntelligence(workspaceId, leadId).catch(() => null),
-        getLeadNotes(leadId).catch(() => []),
-        getLeadActivities(leadId).catch(() => []),
+        getLeadIntelligence(wsId, leadId).catch(() => null),
+        getLeadNotes(leadId, wsId).catch(() => []),
+        getLeadActivities(leadId, wsId).catch(() => []),
       ]).then(([intelData, notesData, activitiesData]) => {
         setIntel(intelData);
         setNotes(notesData || []);
@@ -87,37 +95,41 @@ export default function LeadDetailPage({ params }: { params: Promise<{ id: strin
   }, [leadId]);
 
   async function handleRunAnalysis() {
+    if (!workspaceId) return;
     setAnalyzing(true);
     try {
       const data = await analyzeLead(workspaceId, leadId);
       setIntel(data);
-    } catch (e: any) {
-      alert(`Analysis failed: ${e?.message || 'Error occurred'}`);
+      toast.success('Analysis complete', 'Lead score and signals updated.');
+    } catch (e: unknown) {
+      toast.error('Analysis failed', e instanceof Error ? e.message : 'Error occurred');
     } finally {
       setAnalyzing(false);
     }
   }
 
   async function handleGeneratePersonalization() {
+    if (!workspaceId) return;
     setPersonalizing(true);
     try {
       const res = await personalizeLead(workspaceId, leadId);
       setPers(res);
-    } catch (e: any) {
-      alert(`Personalization failed: ${e?.message || 'Error occurred'}`);
+      toast.success('Personalization ready', 'Talking points generated.');
+    } catch (e: unknown) {
+      toast.error('Personalization failed', e instanceof Error ? e.message : 'Error occurred');
     } finally {
       setPersonalizing(false);
     }
   }
 
-  async function handleGenerateEmailDraft() {
-    if (!lead) return;
+  async function handleGenerateEmailDraft(toneOverride?: string) {
+    if (!lead || !workspaceId) return;
     setGeneratingDraft(true);
     try {
-      const draft = await generateEmailDraft(workspaceId, leadId, { tone: draftTone });
+      const draft = await generateEmailDraft(workspaceId, leadId, { tone: toneOverride || draftTone });
       setEmailDraft(draft);
-    } catch (e: any) {
-      alert(`Draft generation failed: ${e?.message || 'Please ensure AI engine is configured.'}`);
+    } catch (e: unknown) {
+      toast.error('Draft generation failed', e instanceof Error ? e.message : 'Please ensure AI engine is configured.');
     } finally {
       setGeneratingDraft(false);
     }
@@ -125,14 +137,15 @@ export default function LeadDetailPage({ params }: { params: Promise<{ id: strin
 
   async function handleAddNote(e: React.FormEvent) {
     e.preventDefault();
-    if (!newNoteContent.trim()) return;
+    if (!newNoteContent.trim() || !workspaceId) return;
     try {
       setSavingNote(true);
-      const note = await createLeadNote(leadId, newNoteContent.trim());
+      const note = await createLeadNote(leadId, newNoteContent.trim(), workspaceId);
       setNotes((prev) => [note, ...prev]);
       setNewNoteContent('');
-    } catch (err: any) {
-      alert(`Failed to save note: ${err?.message || err}`);
+      toast.success('Note saved');
+    } catch (err: unknown) {
+      toast.error('Failed to save note', err instanceof Error ? err.message : String(err));
     } finally {
       setSavingNote(false);
     }
@@ -529,7 +542,7 @@ export default function LeadDetailPage({ params }: { params: Promise<{ id: strin
                   type="button"
                   onClick={() => {
                     setDraftTone(t);
-                    handleGenerateEmailDraft();
+                    handleGenerateEmailDraft(t);
                   }}
                   className={`px-3 py-1 rounded-lg font-ibm-plex-mono text-tagline-4 cursor-pointer transition-colors ${
                     draftTone === t ? 'bg-opai-purple text-white' : 'bg-background-6 text-white/60 hover:text-white'
@@ -576,7 +589,7 @@ export default function LeadDetailPage({ params }: { params: Promise<{ id: strin
                       type="button"
                       onClick={() => {
                         navigator.clipboard.writeText(`${emailDraft.subject}\n\n${emailDraft.body}`);
-                        alert('Draft copied to clipboard!');
+                        toast.success('Draft copied to clipboard');
                       }}
                       className="px-4 py-2 rounded-xl bg-background-6 text-white font-ibm-plex-mono text-tagline-3 hover:bg-background-4 cursor-pointer"
                     >

@@ -67,8 +67,8 @@ export default function PlatformAdminOverviewPage() {
     try {
       await toggleEmergencyPlatformStop(nextState);
       setEmergencyPaused(nextState);
-    } catch {
-      setEmergencyPaused(nextState);
+    } catch (err: unknown) {
+      alert(`Emergency toggle failed: ${err instanceof Error ? err.message : 'Error'}`);
     }
   }
 
@@ -76,8 +76,8 @@ export default function PlatformAdminOverviewPage() {
     try {
       await suspendOrganization(orgId);
       fetchData();
-    } catch {
-      setOrgs((prev) => prev.map((o) => (o.id === orgId ? { ...o, status: 'SUSPENDED' } : o)));
+    } catch (err: unknown) {
+      alert(`Suspend failed: ${err instanceof Error ? err.message : 'Error'}`);
     }
   }
 
@@ -85,8 +85,8 @@ export default function PlatformAdminOverviewPage() {
     try {
       await restoreOrganization(orgId);
       fetchData();
-    } catch {
-      setOrgs((prev) => prev.map((o) => (o.id === orgId ? { ...o, status: 'ACTIVE' } : o)));
+    } catch (err: unknown) {
+      alert(`Restore failed: ${err instanceof Error ? err.message : 'Error'}`);
     }
   }
 
@@ -167,28 +167,28 @@ export default function PlatformAdminOverviewPage() {
         <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
           <StatCard
             title="Total Users"
-            value={overview?.metrics?.total_users || 142}
+            value={overview?.metrics?.total_users ?? 0}
             icon="👥"
             subtitle="Platform-wide registered"
             accentColor="purple"
           />
           <StatCard
             title="Organizations"
-            value={overview?.metrics?.total_organizations || 38}
+            value={overview?.metrics?.total_organizations ?? 0}
             icon="🏢"
             subtitle="Active tenant orgs"
             accentColor="cyan"
           />
           <StatCard
             title="Connected Mailboxes"
-            value={overview?.metrics?.total_mailboxes || 112}
+            value={overview?.metrics?.total_mailboxes ?? 0}
             icon="📬"
             subtitle="SMTP dispatch accounts"
             accentColor="blue"
           />
           <StatCard
             title="Domain Events"
-            value={(overview?.metrics?.total_domain_events || 42810).toLocaleString()}
+            value={(overview?.metrics?.total_domain_events ?? 0).toLocaleString()}
             icon="⚡"
             subtitle="Processed by Event Bus"
             accentColor="green"

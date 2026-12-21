@@ -4,41 +4,76 @@ import { useState } from 'react';
 import Link from 'next/link';
 import { useRouter } from 'next/navigation';
 import RevealAnimation from '@/src/components/animation/reveal-animation';
+import { useToast } from '@/src/context/ToastContext';
+import { apiRequest } from '@/src/lib/api/client';
 import { deleteUserAccount } from '@/src/lib/api/dataManagement';
+import { clearLocalSession, setToken } from '@/src/lib/auth-helpers';
 
 export default function SecuritySettingsPage() {
   const router = useRouter();
+  const toast = useToast();
   const [currentPassword, setCurrentPassword] = useState('');
   const [newPassword, setNewPassword] = useState('');
   const [updating, setUpdating] = useState(false);
+  const [revoking, setRevoking] = useState(false);
   const [successMsg, setSuccessMsg] = useState<string | null>(null);
+  const [errorMsg, setErrorMsg] = useState<string | null>(null);
 
   async function handlePasswordChange(e: React.FormEvent) {
     e.preventDefault();
     setUpdating(true);
     setSuccessMsg(null);
-    setTimeout(() => {
-      setSuccessMsg('Password updated successfully. Active sessions refreshed.');
+    setErrorMsg(null);
+    try {
+      const res = await apiRequest<{ message: string }>('/auth/change-password', {
+        method: 'POST',
+        body: JSON.stringify({
+          current_password: currentPassword,
+          new_password: newPassword,
+        }),
+      });
+      setSuccessMsg(res.message || 'Password updated successfully.');
       setCurrentPassword('');
       setNewPassword('');
+      toast.success('Password updated');
+    } catch (err: unknown) {
+      const msg = err instanceof Error ? err.message : 'Failed to update password.';
+      setErrorMsg(msg);
+      toast.error('Password update failed', msg);
+    } finally {
       setUpdating(false);
-    }, 500);
+    }
+  }
+
+  async function handleRevokeSessions() {
+    setRevoking(true);
+    try {
+      const res = await apiRequest<{ message: string; access_token?: string }>('/auth/revoke-sessions', {
+        method: 'POST',
+      });
+      if (res.access_token) setToken(res.access_token);
+      toast.success('Sessions refreshed', res.message);
+    } catch (err: unknown) {
+      toast.error('Action failed', err instanceof Error ? err.message : 'Could not revoke sessions.');
+    } finally {
+      setRevoking(false);
+    }
   }
 
   async function handleDeleteAccount() {
     if (!confirm('Are you sure you want to delete your account? This will revoke all sessions.')) return;
     try {
       await deleteUserAccount();
-      alert('Account deleted successfully.');
+      clearLocalSession();
+      toast.info('Account deactivated');
       router.push('/sign-in');
-    } catch (e: any) {
-      alert(e?.message || 'Cannot delete account');
+    } catch (e: unknown) {
+      toast.error('Cannot delete account', e instanceof Error ? e.message : 'Error');
     }
   }
 
   return (
     <div className="space-y-6 max-w-4xl mx-auto pb-12">
-      {/* Header */}
       <RevealAnimation delay={0.05} instant>
         <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4 border-b border-stroke-1/10 pb-6">
           <div>
@@ -57,7 +92,6 @@ export default function SecuritySettingsPage() {
         </div>
       </RevealAnimation>
 
-      {/* Password Update */}
       <RevealAnimation delay={0.08}>
         <form onSubmit={handlePasswordChange} className="p-6 rounded-2xl bg-background-5 border border-stroke-1/10 space-y-4">
           <h3 className="font-inter-tight text-tagline-2 font-bold text-white border-b border-stroke-1/10 pb-3">
@@ -67,6 +101,11 @@ export default function SecuritySettingsPage() {
           {successMsg && (
             <div className="p-3 rounded-xl bg-opai-green/20 text-opai-green font-ibm-plex-mono text-tagline-4 border border-opai-green/30">
               {successMsg}
+            </div>
+          )}
+          {errorMsg && (
+            <div className="p-3 rounded-xl bg-red-500/15 text-red-300 font-ibm-plex-mono text-tagline-4 border border-red-500/30">
+              {errorMsg}
             </div>
           )}
 
@@ -96,14 +135,13 @@ export default function SecuritySettingsPage() {
           <button
             type="submit"
             disabled={updating}
-            className="px-5 py-2.5 rounded-xl bg-opai-purple text-white font-ibm-plex-mono text-tagline-3 font-semibold hover:opacity-90"
+            className="px-5 py-2.5 rounded-xl bg-opai-purple text-white font-ibm-plex-mono text-tagline-3 font-semibold hover:opacity-90 cursor-pointer disabled:opacity-50"
           >
             {updating ? 'Updating...' : 'Update Password'}
           </button>
         </form>
       </RevealAnimation>
 
-      {/* Active Sessions */}
       <RevealAnimation delay={0.1}>
         <div className="p-6 rounded-2xl bg-background-5 border border-stroke-1/10 space-y-4">
           <h3 className="font-inter-tight text-tagline-2 font-bold text-white border-b border-stroke-1/10 pb-3">
@@ -118,30 +156,32 @@ export default function SecuritySettingsPage() {
                   ACTIVE NOW
                 </span>
               </div>
-              <div className="text-white/40 text-tagline-4">Windows • Chrome • IP 127.0.0.1</div>
+              <div className="text-white/40 text-tagline-4">Authenticated via API token / session</div>
             </div>
             <button
-              onClick={() => alert('Other sessions invalidated.')}
-              className="px-3.5 py-1.5 rounded-lg bg-background-5 border border-stroke-1/20 text-white/80 hover:text-white text-tagline-4 font-bold"
+              type="button"
+              disabled={revoking}
+              onClick={handleRevokeSessions}
+              className="px-3.5 py-1.5 rounded-lg bg-background-5 border border-stroke-1/20 text-white/80 hover:text-white text-tagline-4 font-bold cursor-pointer disabled:opacity-50"
             >
-              Sign Out Other Sessions
+              {revoking ? 'Revoking...' : 'Sign Out Other Sessions'}
             </button>
           </div>
         </div>
       </RevealAnimation>
 
-      {/* Account Deletion */}
       <RevealAnimation delay={0.12}>
         <div className="p-6 rounded-2xl bg-background-5 border border-red-500/30 space-y-3">
           <h3 className="font-inter-tight text-tagline-2 font-bold text-red-400">
             Delete My Account
           </h3>
           <p className="font-inter-tight text-tagline-4 text-white/60">
-            Deleting your account will revoke all sessions. Single-owner protection enforces transferring ownership before deleting.
+            Deleting your account will deactivate login and revoke sessions. Single-owner protection enforces transferring ownership before deleting.
           </p>
           <button
+            type="button"
             onClick={handleDeleteAccount}
-            className="px-4 py-2 rounded-xl bg-red-500/20 text-red-400 border border-red-500/30 font-ibm-plex-mono text-tagline-3 font-bold hover:bg-red-500/30"
+            className="px-4 py-2 rounded-xl bg-red-500/20 text-red-400 border border-red-500/30 font-ibm-plex-mono text-tagline-3 font-bold hover:bg-red-500/30 cursor-pointer"
           >
             Delete My Account
           </button>

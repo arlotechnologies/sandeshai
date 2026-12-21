@@ -8,9 +8,10 @@ from pydantic import BaseModel
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 from app.billing.provider_adapter import get_billing_adapter
+from app.config import get_settings
 from app.database import get_db
 from app.middleware.rbac import require_permission
-from app.middleware.tenant import get_current_user_from_header
+from app.middleware.tenant import get_current_user_from_header, verify_workspace_access
 from app.models.models import BillingEvent, MemberRole, Organization, Plan, Subscription, User, WorkspaceUsageDaily
 from app.services.entitlement_service import EntitlementService
 
@@ -67,6 +68,7 @@ async def get_billing_usage(
     user: User = Depends(get_current_user_from_header),
 ):
     """Query real-time daily usage breakdown for a workspace."""
+    await verify_workspace_access(workspace_id=workspace_id, user=user, db=db)
     today_str = datetime.datetime.utcnow().strftime("%Y-%m-%d")
     stmt = select(WorkspaceUsageDaily).where(
         WorkspaceUsageDaily.workspace_id == workspace_id,
@@ -118,6 +120,7 @@ async def create_checkout_session(
 
     # Immediately reflect test checkout in subscription database table if sandbox provider
     if session_info.get("provider") == "local_mock":
+        period_days = 365 if body.billing_interval == "yearly" else 30
         sub_stmt = select(Subscription).where(Subscription.organization_id == body.organization_id)
         sub_res = await db.execute(sub_stmt)
         sub = sub_res.scalar_one_or_none()
@@ -131,12 +134,14 @@ async def create_checkout_session(
                 status="ACTIVE",
                 billing_interval=body.billing_interval or "monthly",
                 current_period_start=datetime.datetime.utcnow(),
-                current_period_end=datetime.datetime.utcnow() + datetime.timedelta(days=30),
+                current_period_end=datetime.datetime.utcnow() + datetime.timedelta(days=period_days),
             )
             db.add(sub)
         else:
             sub.plan_id = plan.id
             sub.status = "ACTIVE"
+            sub.billing_interval = body.billing_interval or "monthly"
+            sub.current_period_end = datetime.datetime.utcnow() + datetime.timedelta(days=period_days)
             sub.cancel_at_period_end = False
 
         await db.commit()
@@ -175,6 +180,13 @@ async def change_subscription_plan(
     new_plan = plan_res.scalar_one_or_none()
     if not new_plan:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Target plan code not found")
+
+    cfg = get_settings()
+    if cfg.billing_provider.lower() == "stripe" and (new_plan.monthly_price or 0) > 0:
+        raise HTTPException(
+            status_code=status.HTTP_402_PAYMENT_REQUIRED,
+            detail="Paid plan upgrades must go through Stripe checkout or the billing portal.",
+        )
 
     sub_stmt = select(Subscription).where(Subscription.organization_id == body.organization_id)
     sub_res = await db.execute(sub_stmt)
@@ -268,7 +280,7 @@ async def apply_stripe_event(db: AsyncSession, event_type: str, obj: dict) -> Op
         return sub.organization_id
     if sub is None:
         return None
-    if event_type == "customer.subscription.updated":
+    if event_type in ("customer.subscription.created", "customer.subscription.updated"):
         status_map = {"active": "ACTIVE", "trialing": "TRIALING", "past_due": "PAST_DUE", "canceled": "CANCELLED", "unpaid": "PAST_DUE", "incomplete": "INCOMPLETE"}
         sub.status = status_map.get(obj.get("status"), sub.status)
         sub.cancel_at_period_end = bool(obj.get("cancel_at_period_end"))
@@ -302,6 +314,8 @@ async def receive_billing_webhook(
     if is_stripe:  # real money: the signature is mandatory and checked against the configured secret
         if not cfg.stripe_webhook_secret or not adapter.verify_webhook_signature(body_bytes, stripe_signature or "", cfg.stripe_webhook_secret):
             raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="Invalid webhook signature")
+    elif cfg.env_name.lower() in ("production", "prod"):
+        raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="Mock billing webhooks are disabled in production.")
     elif signature and not adapter.verify_webhook_signature(body_bytes, signature, "test_secret"):
         raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="Invalid webhook signature")
 

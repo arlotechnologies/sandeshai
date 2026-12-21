@@ -1,9 +1,12 @@
 'use client';
 
-import { useState, useEffect } from 'react';
+import { Suspense, useState, useEffect } from 'react';
+import { useSearchParams } from 'next/navigation';
 import RevealAnimation from '@/src/components/animation/reveal-animation';
 import EmptyState from '@/src/components/app/empty-state/empty-state';
 import { ListSkeleton } from '@/src/components/app/loading-skeleton/loading-skeleton';
+import { resolveActiveWorkspaceId } from '@/src/lib/auth-helpers';
+import { useToast } from '@/src/context/ToastContext';
 import {
   getInboxMessages,
   getPriorityMessages,
@@ -32,7 +35,11 @@ import {
 
 type FilterType = 'all' | 'priority' | 'unread' | 'positive' | 'negative' | 'starred' | 'sent' | 'archived';
 
-export default function InboxPage() {
+function InboxPageContent() {
+  const searchParams = useSearchParams();
+  const threadParam = searchParams.get('thread');
+  const toast = useToast();
+  const [workspaceId, setWorkspaceId] = useState('');
   const [messages, setMessages] = useState<SyncedMessage[]>([]);
   const [selectedMessage, setSelectedMessage] = useState<SyncedMessage | null>(null);
   const [stats, setStats] = useState<InboxStats | null>(null);
@@ -51,24 +58,36 @@ export default function InboxPage() {
   const loadInbox = async (filter: FilterType = activeFilter, search: string = searchQuery) => {
     try {
       setLoading(true);
+      const wsId = workspaceId || (await resolveActiveWorkspaceId());
+      if (wsId && wsId !== workspaceId) setWorkspaceId(wsId);
+      if (!wsId) {
+        setMessages([]);
+        setStats(null);
+        setMailboxes([]);
+        return;
+      }
+
       const [statsData, mbData] = await Promise.all([
-        getInboxStats('').catch(() => null),
-        getMailboxes('').catch(() => []),
+        getInboxStats(wsId).catch(() => null),
+        getMailboxes(wsId).catch(() => []),
       ]);
       setStats(statsData);
       setMailboxes(mbData);
 
       let msgs: SyncedMessage[] = [];
       if (filter === 'priority') {
-        msgs = await getPriorityMessages('');
+        msgs = await getPriorityMessages(wsId);
       } else {
-        msgs = await getInboxMessages('', filter, undefined, search);
+        msgs = await getInboxMessages(wsId, filter, undefined, search);
       }
 
       setMessages(msgs);
       if (msgs.length > 0) {
-        // Keep selected message if present in new list, else select first
         setSelectedMessage((prev) => {
+          if (threadParam) {
+            const byThread = msgs.find((m) => m.id === threadParam || m.thread_id === threadParam);
+            if (byThread) return byThread;
+          }
           if (!prev) return msgs[0];
           const found = msgs.find((m) => m.id === prev.id);
           return found || msgs[0];
@@ -78,6 +97,7 @@ export default function InboxPage() {
       }
     } catch (err) {
       console.error('Error loading inbox messages:', err);
+      toast.error('Failed to load inbox', 'Could not fetch workspace messages.');
     } finally {
       setLoading(false);
     }
@@ -109,48 +129,66 @@ export default function InboxPage() {
   };
 
   const handleToggleRead = async (msg: SyncedMessage) => {
-    const nextRead = !msg.is_read;
-    setMessages((prev) =>
-      prev.map((m) => (m.id === msg.id ? { ...m, is_read: nextRead } : m))
-    );
+    if (!workspaceId) return;
+    const prevRead = msg.is_read;
+    const nextRead = !prevRead;
+    setMessages((prev) => prev.map((m) => (m.id === msg.id ? { ...m, is_read: nextRead } : m)));
     if (selectedMessage?.id === msg.id) {
       setSelectedMessage((prev) => (prev ? { ...prev, is_read: nextRead } : null));
     }
-    await toggleMessageRead(msg.id, nextRead, '');
+    try {
+      await toggleMessageRead(msg.id, nextRead, workspaceId);
+    } catch {
+      setMessages((prev) => prev.map((m) => (m.id === msg.id ? { ...m, is_read: prevRead } : m)));
+      toast.error('Update failed', 'Could not change read status.');
+    }
   };
 
   const handleToggleStar = async (msg: SyncedMessage) => {
-    const nextStarred = !msg.is_starred;
-    setMessages((prev) =>
-      prev.map((m) => (m.id === msg.id ? { ...m, is_starred: nextStarred } : m))
-    );
+    if (!workspaceId) return;
+    const prevStarred = msg.is_starred;
+    const nextStarred = !prevStarred;
+    setMessages((prev) => prev.map((m) => (m.id === msg.id ? { ...m, is_starred: nextStarred } : m)));
     if (selectedMessage?.id === msg.id) {
       setSelectedMessage((prev) => (prev ? { ...prev, is_starred: nextStarred } : null));
     }
-    await toggleMessageStar(msg.id, nextStarred, '');
+    try {
+      await toggleMessageStar(msg.id, nextStarred, workspaceId);
+    } catch {
+      setMessages((prev) => prev.map((m) => (m.id === msg.id ? { ...m, is_starred: prevStarred } : m)));
+      toast.error('Update failed', 'Could not change star status.');
+    }
   };
 
   const handleToggleArchive = async (msg: SyncedMessage) => {
+    if (!workspaceId) return;
+    const prevMsgs = messages;
     const nextArchive = !msg.is_archived;
     setMessages((prev) => prev.filter((m) => m.id !== msg.id));
     if (selectedMessage?.id === msg.id) {
       setSelectedMessage(null);
     }
-    await toggleMessageArchive(msg.id, nextArchive, '');
+    try {
+      await toggleMessageArchive(msg.id, nextArchive, workspaceId);
+    } catch {
+      setMessages(prevMsgs);
+      toast.error('Update failed', 'Could not archive message.');
+    }
   };
 
   const handleSendReply = async () => {
-    if (!selectedMessage || !replyText.trim() || sendingReply) return;
+    if (!selectedMessage || !replyText.trim() || sendingReply || !workspaceId) return;
     try {
       setSendingReply(true);
       setReplySuccess(false);
-      await sendInboxReply(selectedMessage.id, '', replyText.trim());
+      await sendInboxReply(selectedMessage.id, workspaceId, replyText.trim());
       setReplySuccess(true);
       setReplyText('');
+      toast.success('Reply sent', 'Your response was queued for delivery.');
       setTimeout(() => setReplySuccess(false), 4000);
       await loadInbox(activeFilter, searchQuery);
-    } catch (err: any) {
-      alert(`Failed to send reply: ${err?.message || err}`);
+    } catch (err: unknown) {
+      toast.error('Failed to send reply', err instanceof Error ? err.message : String(err));
     } finally {
       setSendingReply(false);
     }
@@ -496,5 +534,13 @@ export default function InboxPage() {
         </div>
       </RevealAnimation>
     </div>
+  );
+}
+
+export default function InboxPage() {
+  return (
+    <Suspense fallback={<div className="p-8 text-white/50 font-ibm-plex-mono text-sm">Loading inbox...</div>}>
+      <InboxPageContent />
+    </Suspense>
   );
 }

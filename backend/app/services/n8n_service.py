@@ -25,7 +25,7 @@ class N8nService:
     @staticmethod
     async def health_check() -> Dict[str, Any]:
         """Perform health check on configured self-hosted n8n instance."""
-        n8n_base_url = getattr(settings, "n8n_base_url", "http://localhost:5678")
+        n8n_base_url = getattr(settings, "n8n_url", "http://localhost:5678")
         n8n_api_key = getattr(settings, "n8n_api_key", None)
 
         headers = {}
@@ -63,7 +63,7 @@ class N8nService:
         timeout_seconds: float = 10.0,
     ) -> Tuple[bool, int, Dict[str, Any]]:
         """Trigger an n8n webhook workflow with payload and return response status."""
-        n8n_base_url = getattr(settings, "n8n_base_url", "http://localhost:5678").rstrip("/")
+        n8n_base_url = getattr(settings, "n8n_url", "http://localhost:5678").rstrip("/")
 
         if webhook_path_or_url.startswith("http://") or webhook_path_or_url.startswith("https://"):
             target_url = webhook_path_or_url
@@ -84,7 +84,7 @@ class N8nService:
         if HAS_HTTPX:
             try:
                 async with httpx.AsyncClient(timeout=timeout_seconds) as client:
-                    res = await client.post(target_url, json=payload, headers=headers)
+                    res = await client.post(target_url, content=raw_body, headers=headers)
                     ok = 200 <= res.status_code < 300
                     try:
                         res_data = res.json()

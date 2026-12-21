@@ -21,20 +21,19 @@ export const footerLinkGroups: FooterLinkGroup[] = [
   {
     title: 'Support',
     links: [
-      { label: 'FAQ', href: '#' },
-      { label: 'Documentation', href: '#' },
-      { label: 'Tutorial', href: '#' },
-      { label: '404 Page', href: '#' },
+      { label: 'FAQ', href: '/about#faq' },
+      { label: 'Documentation', href: '/developers' },
+      { label: 'Acceptable Use', href: '/acceptable-use' },
+      { label: 'Anti-Spam Policy', href: '/anti-spam' },
     ],
   },
   {
     title: 'Legal Policies',
     links: [
-      { label: 'Terms & Conditions', href: '#' },
-      { label: 'Privacy Policy', href: '#' },
-      { label: 'Refund Policy', href: '#' },
-      { label: 'GDPR Compliance', href: '#' },
-      { label: 'Affiliate Policy', href: '#' },
+      { label: 'Terms & Conditions', href: '/terms' },
+      { label: 'Privacy Policy', href: '/privacy' },
+      { label: 'Acceptable Use', href: '/acceptable-use' },
+      { label: 'Anti-Spam Policy', href: '/anti-spam' },
     ],
   },
 ];

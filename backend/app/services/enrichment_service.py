@@ -6,7 +6,9 @@ from typing import Any, Dict, List, Optional
 from uuid import UUID
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
-from app.models.models import AuditLog, CampaignLead, DataSource, Deal, Lead, LeadActivity, LeadNote
+from app.models.models import (
+    AuditLog, CampaignLead, Conversation, DataSource, Deal, Email, EmailMessage, Lead, LeadActivity, LeadNote, LeadTag, Task,
+)
 
 logger = logging.getLogger(__name__)
 
@@ -66,6 +68,9 @@ class EnrichmentService:
         user_id: UUID,
     ) -> Dict[str, Any]:
         """Merge duplicate lead into primary lead, preserving all notes, activities, deals, and history."""
+        if primary_lead_id == duplicate_lead_id:
+            raise ValueError("Cannot merge a lead into itself")
+
         prim_stmt = select(Lead).where(Lead.id == primary_lead_id, Lead.workspace_id == workspace_id)
         prim_res = await db.execute(prim_stmt)
         primary = prim_res.scalar_one_or_none()
@@ -81,30 +86,23 @@ class EnrichmentService:
         if not primary.phone and duplicate.phone: primary.phone = duplicate.phone
         if not primary.linkedin_url and duplicate.linkedin_url: primary.linkedin_url = duplicate.linkedin_url
 
-        # 2. Re-point related entities (Deals, Activities, LeadNotes) to Primary Lead
-        deal_stmt = select(Deal).where(Deal.lead_id == duplicate_lead_id)
-        deal_res = await db.execute(deal_stmt)
-        for deal in deal_res.scalars().all():
-            deal.lead_id = primary_lead_id
-
-        act_stmt = select(LeadActivity).where(LeadActivity.lead_id == duplicate_lead_id)
-        act_res = await db.execute(act_stmt)
-        for act in act_res.scalars().all():
-            act.lead_id = primary_lead_id
-
-        note_stmt = select(LeadNote).where(LeadNote.lead_id == duplicate_lead_id)
-        note_res = await db.execute(note_stmt)
-        for note in note_res.scalars().all():
-            note.lead_id = primary_lead_id
+        # 2. Re-point related entities to Primary Lead
+        for model_cls in (Deal, LeadActivity, LeadNote, CampaignLead, Email, EmailMessage, Conversation, Task, LeadTag):
+            rel_res = await db.execute(select(model_cls).where(model_cls.lead_id == duplicate_lead_id))
+            for row in rel_res.scalars().all():
+                row.lead_id = primary_lead_id
 
         # 3. Create Audit Record
         audit = AuditLog(
             workspace_id=workspace_id,
             user_id=user_id,
             action="LEAD_MERGED",
-            entity_type="lead",
-            entity_id=str(primary_lead_id),
-            changes={"merged_lead_id": str(duplicate_lead_id), "primary_email": primary.email},
+            details={
+                "entity_type": "lead",
+                "entity_id": str(primary_lead_id),
+                "merged_lead_id": str(duplicate_lead_id),
+                "primary_email": primary.email,
+            },
         )
         db.add(audit)
 

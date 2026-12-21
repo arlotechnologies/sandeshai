@@ -27,8 +27,9 @@ export default function AnalyticsPage() {
       try {
         setLoading(true);
         const wsId = await resolveActiveWorkspaceId();
+        const days = timeRange === '7d' ? 7 : timeRange === '30d' ? 30 : 90;
         const [sum, camps] = await Promise.all([
-          getDashboardSummary().catch(() => null),
+          getDashboardSummary(wsId || undefined, days).catch(() => null),
           wsId ? getCampaigns(wsId).catch(() => []) : Promise.resolve([]),
         ]);
         setSummary(sum);

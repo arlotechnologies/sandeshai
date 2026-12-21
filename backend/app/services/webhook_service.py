@@ -51,22 +51,29 @@ class WebhookService:
                 return False, "Invalid hostname in destination URL."
 
             lowered = hostname.lower()
-            if not allow_localhost_dev and lowered in ("localhost", "127.0.0.1", "::1", "0.0.0.0"):
+            is_loopback_name = lowered in ("localhost", "127.0.0.1", "::1")
+            if lowered == "0.0.0.0":
+                return False, "Requests to 0.0.0.0 are forbidden."
+            if not allow_localhost_dev and is_loopback_name:
                 return False, "Requests to localhost or loopback addresses are strictly forbidden."
 
-            # Resolve DNS IP address
+            # Resolve all DNS records (IPv4 & IPv6) and fail closed on resolution error
             try:
-                ip_str = socket.gethostbyname(hostname)
-                ip_addr = ipaddress.ip_address(ip_str)
+                infos = socket.getaddrinfo(hostname, None)
+                ips = {ipaddress.ip_address(info[4][0].split("%")[0]) for info in infos}
             except Exception:
-                if lowered in ("localhost", "127.0.0.1", "::1"):
-                    return False, "Blocked loopback address."
-                return True, "URL validated"
+                return False, f"Unable to resolve webhook hostname: {hostname}"
 
-            if not allow_localhost_dev:
+            if not ips:
+                return False, f"No IP addresses resolved for webhook hostname: {hostname}"
+
+            loopback_nets = (ipaddress.ip_network("127.0.0.0/8"), ipaddress.ip_network("::1/128"))
+            for ip_addr in ips:
+                if allow_localhost_dev and any(ip_addr in ln for ln in loopback_nets):
+                    continue
                 for net in BLOCKED_IP_NETWORKS:
                     if ip_addr in net:
-                        return False, f"Destination IP address {ip_str} belongs to a restricted internal network."
+                        return False, f"Destination IP address {ip_addr} belongs to a restricted internal network."
 
             return True, "URL validated"
 

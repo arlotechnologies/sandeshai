@@ -96,8 +96,9 @@ export async function getCompanies(
   return apiRequest<PaginatedCompanies>(`/companies?${qs.toString()}`);
 }
 
-export async function getCompany(id: string): Promise<Company> {
-  return apiRequest<Company>(`/companies/${id}`);
+export async function getCompany(id: string, workspaceId?: string): Promise<Company> {
+  const qs = workspaceId ? `?workspace_id=${workspaceId}` : '';
+  return apiRequest<Company>(`/companies/${id}${qs}`);
 }
 
 export async function createCompany(payload: CompanyCreatePayload): Promise<Company> {
@@ -107,15 +108,17 @@ export async function createCompany(payload: CompanyCreatePayload): Promise<Comp
   });
 }
 
-export async function updateCompany(id: string, payload: CompanyUpdatePayload): Promise<Company> {
-  return apiRequest<Company>(`/companies/${id}`, {
+export async function updateCompany(id: string, payload: CompanyUpdatePayload, workspaceId?: string): Promise<Company> {
+  const qs = workspaceId ? `?workspace_id=${workspaceId}` : '';
+  return apiRequest<Company>(`/companies/${id}${qs}`, {
     method: 'PATCH',
     body: JSON.stringify(payload),
   });
 }
 
-export async function deleteCompany(id: string): Promise<{ message: string }> {
-  return apiRequest<{ message: string }>(`/companies/${id}`, { method: 'DELETE' });
+export async function deleteCompany(id: string, workspaceId?: string): Promise<void> {
+  const qs = workspaceId ? `?workspace_id=${workspaceId}` : '';
+  await apiRequest<void>(`/companies/${id}${qs}`, { method: 'DELETE' });
 }
 
 // -- AI Company Intelligence ------------------------------------

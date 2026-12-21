@@ -105,6 +105,46 @@ async def create_automation(
     return _format_automation_dict(auto, created_steps)
 
 
+@router.post("/test-draft")
+async def dry_run_test_draft_automation(
+    body: dict,
+    db: AsyncSession = Depends(get_db),
+    user: User = Depends(get_current_user_from_header),
+):
+    """Simulate executing an unsaved automation draft without side effects."""
+    from app.services.automation_engine import AutomationEngineService
+
+    ws_id_str = body.get("workspace_id")
+    if ws_id_str:
+        await verify_workspace_access(workspace_id=UUID(str(ws_id_str)), user=user, db=db)
+
+    sample_event = body.get("sample_event") or {}
+    conditions = body.get("conditions") or []
+    trigger_matched = all(
+        AutomationEngineService.evaluate_condition(cond, sample_event)
+        for cond in conditions
+        if isinstance(cond, dict)
+    ) if conditions else True
+
+    steps = body.get("steps") or []
+    simulated_steps = [
+        {
+            "position": st.get("position", idx + 1),
+            "type": st.get("type", "ACTION"),
+            "simulated_status": "WOULD_RUN" if trigger_matched else "SKIPPED",
+            "config": st.get("config") or {},
+        }
+        for idx, st in enumerate(steps)
+    ]
+
+    return {
+        "success": True,
+        "trigger_matched": trigger_matched,
+        "simulated_steps": simulated_steps,
+        "message": "Draft dry-run simulation complete. No side effects or webhooks dispatched.",
+    }
+
+
 @router.get("/{automation_id}", response_model=dict)
 async def get_automation_detail(
     automation_id: UUID,

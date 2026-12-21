@@ -59,6 +59,12 @@ export default function CommandPalette() {
       { id: 'nav-templates', label: 'Email Templates', section: 'Navigation', keywords: 'templates copy email', icon: FileTextIcon, action: () => router.push('/templates') },
       { id: 'nav-analytics', label: 'Analytics & Reporting', section: 'Navigation', keywords: 'analytics metrics stats', icon: TrendingUpIcon, action: () => router.push('/analytics') },
       { id: 'nav-automations', label: 'Automations & n8n', section: 'Navigation', keywords: 'automations workflows webhooks n8n', icon: PlugIcon, action: () => router.push('/automations') },
+      { id: 'nav-insights', label: 'AI Insights', section: 'Navigation', keywords: 'ai insights scores intent', icon: SparklesIcon, action: () => router.push('/ai/insights') },
+      { id: 'nav-domains', label: 'Sending Domains', section: 'Navigation', keywords: 'domains dns dkim spf dmarc warmup', icon: PlugIcon, action: () => router.push('/domains') },
+      { id: 'nav-email-logs', label: 'Email Logs', section: 'Navigation', keywords: 'logs delivery bounces opens clicks', icon: InboxIcon, action: () => router.push('/email-logs') },
+      { id: 'nav-agent', label: 'AI Reply Agent', section: 'Navigation', keywords: 'agent autonomous reply policy', icon: BotIcon, action: () => router.push('/agent') },
+      { id: 'nav-developers', label: 'Developers & API', section: 'Navigation', keywords: 'api keys docs webhooks transactional', icon: FileTextIcon, action: () => router.push('/developers') },
+      { id: 'nav-onboarding', label: 'Onboarding Setup', section: 'Navigation', keywords: 'onboarding setup wizard', icon: SettingsIcon, action: () => router.push('/onboarding') },
       { id: 'nav-settings', label: 'Workspace Settings', section: 'Navigation', keywords: 'settings billing members api', icon: SettingsIcon, action: () => router.push('/settings') },
       { id: 'act-new-campaign', label: 'Create New Campaign', section: 'Quick Actions', keywords: 'new campaign create outreach', shortcut: 'C', icon: PlusIcon, action: () => router.push('/campaigns/new') },
       { id: 'act-import-leads', label: 'Import Leads from CSV', section: 'Quick Actions', keywords: 'import csv upload leads', shortcut: 'I', icon: PlusIcon, action: () => router.push('/leads/import') },
@@ -113,7 +119,8 @@ export default function CommandPalette() {
   useEffect(() => {
     if (open) {
       setQuery('');
-      setTimeout(() => inputRef.current?.focus(), 10);
+      const timer = setTimeout(() => inputRef.current?.focus(), 10);
+      return () => clearTimeout(timer);
     }
   }, [open]);
 

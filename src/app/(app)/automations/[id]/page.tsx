@@ -7,11 +7,13 @@ import RevealAnimation from '@/src/components/animation/reveal-animation';
 import EmptyState from '@/src/components/app/empty-state/empty-state';
 import { CardSkeleton } from '@/src/components/app/loading-skeleton/loading-skeleton';
 import { activateAutomation, deleteAutomation, getAutomation, getAutomationRuns, pauseAutomation } from '@/src/lib/api/automations';
+import { useToast } from '@/src/context/ToastContext';
 
 export default function AutomationDetailPage({ params }: { params: Promise<{ id: string }> }) {
   const resolvedParams = use(params);
   const automationId = resolvedParams.id;
   const router = useRouter();
+  const toast = useToast();
 
   const [automation, setAutomation] = useState<any>(null);
   const [runs, setRuns] = useState<any[]>([]);
@@ -46,8 +48,8 @@ export default function AutomationDetailPage({ params }: { params: Promise<{ id:
         await activateAutomation(automation.id);
       }
       fetchDetail();
-    } catch {
-      setAutomation({ ...automation, status: isCurrentlyActive ? 'PAUSED' : 'ACTIVE' });
+    } catch (err: unknown) {
+      toast.error('Status update failed', err instanceof Error ? err.message : 'Could not update automation.');
     }
   }
 
@@ -55,9 +57,10 @@ export default function AutomationDetailPage({ params }: { params: Promise<{ id:
     if (!confirm('Are you sure you want to delete this automation?')) return;
     try {
       await deleteAutomation(automationId);
+      toast.info('Automation deleted');
       router.push('/automations');
-    } catch {
-      router.push('/automations');
+    } catch (err: unknown) {
+      toast.error('Delete failed', err instanceof Error ? err.message : 'Could not delete automation.');
     }
   }
 

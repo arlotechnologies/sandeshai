@@ -14,6 +14,7 @@ import {
   getPriorityMessages,
   SyncedMessage,
 } from '@/src/lib/api/inbox';
+import { resolveActiveWorkspaceId } from '@/src/lib/auth-helpers';
 import {
   TargetIcon,
   SendIcon,
@@ -155,9 +156,10 @@ export default function DashboardPage() {
   const loadData = async () => {
     try {
       setLoading(true);
+      const wsId = await resolveActiveWorkspaceId();
       const [sumData, priData] = await Promise.all([
-        getDashboardSummary().catch(() => null),
-        getPriorityMessages('', 1, 6).catch(() => []),
+        getDashboardSummary(wsId || undefined).catch(() => null),
+        wsId ? getPriorityMessages(wsId, 1, 6).catch(() => []) : Promise.resolve([]),
       ]);
       setSummary(sumData);
       setPriorityEmails(priData || []);

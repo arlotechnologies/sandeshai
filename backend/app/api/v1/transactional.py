@@ -171,6 +171,9 @@ async def get_email(email_id: UUID, ctx: APIKeyContext = Depends(require_scope("
 @router.get("/{email_id}/events", response_model=List[dict])
 async def get_email_events(email_id: UUID, ctx: APIKeyContext = Depends(require_scope("emails:read")), db: AsyncSession = Depends(get_db)):
     """Timeline for one email: sent, delivered, bounced, complained, opened, clicked."""
+    e = (await db.execute(select(Email.id).where(Email.id == email_id, Email.workspace_id == ctx.workspace_id))).scalar_one_or_none()
+    if not e:
+        raise HTTPException(status_code=404, detail="Email not found")
     rows = (await db.execute(select(EmailEvent).where(EmailEvent.email_id == email_id, EmailEvent.workspace_id == ctx.workspace_id)
                              .order_by(EmailEvent.created_at.asc()))).scalars().all()
     return [{"id": str(r.id), "type": r.type, "created_at": r.created_at.isoformat(), "data": r.data} for r in rows]

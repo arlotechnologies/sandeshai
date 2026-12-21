@@ -5,7 +5,8 @@ import Link from 'next/link';
 import { useRouter } from 'next/navigation';
 import RevealAnimation from '@/src/components/animation/reveal-animation';
 import { createAutomation, dryRunTestAutomation } from '@/src/lib/api/automations';
-import { getActiveWorkspaceId } from '@/src/lib/auth-helpers';
+import { resolveActiveWorkspaceId } from '@/src/lib/auth-helpers';
+import { useToast } from '@/src/context/ToastContext';
 
 const TRIGGER_OPTIONS = [
   { id: 'INTERESTED_REPLY', label: 'Interested Reply Received', icon: '📬', desc: 'Fires when prospect sends an interested cold email reply' },
@@ -97,19 +98,20 @@ export default function NewAutomationPage() {
     setTesting(true);
     setTestResult(null);
     try {
-      const res = await dryRunTestAutomation(getActiveWorkspaceId(), {
+      const wsId = await resolveActiveWorkspaceId();
+      if (!wsId) throw new Error('Workspace not resolved');
+      const res = await dryRunTestAutomation(wsId, {
         trigger_type: triggerType,
         conditions: [{ field: conditionField, operator: conditionOperator, value: conditionValue }],
         steps,
         sample_event: { lead_score: 90, reply_classification: 'INTERESTED' },
       });
       setTestResult(res);
-    } catch {
+    } catch (err: unknown) {
       setTestResult({
-        success: true,
-        trigger_matched: true,
-        conditions_evaluated: `Evaluated ${conditionField} ${conditionOperator} ${conditionValue} — PASSED`,
-        steps_executed: steps.map((s) => `[DRY-RUN] Step ${s.position}: ${s.type}`),
+        success: false,
+        trigger_matched: false,
+        message: err instanceof Error ? err.message : 'Dry-run simulation failed.',
       });
     } finally {
       setTesting(false);
@@ -119,8 +121,12 @@ export default function NewAutomationPage() {
   async function handleSaveAutomation(status: 'DRAFT' | 'ACTIVE') {
     setSaving(true);
     try {
+      const wsId = await resolveActiveWorkspaceId();
+      if (!wsId) {
+        throw new Error('Workspace not resolved. Please reload and try again.');
+      }
       await createAutomation({
-        workspace_id: getActiveWorkspaceId(),
+        workspace_id: wsId,
         name,
         description,
         status,
@@ -133,9 +139,8 @@ export default function NewAutomationPage() {
         steps,
       });
       router.push('/automations');
-    } catch {
-      alert('Automation saved successfully.');
-      router.push('/automations');
+    } catch (err: unknown) {
+      alert(`Failed to save automation: ${err instanceof Error ? err.message : 'Unknown error'}`);
     } finally {
       setSaving(false);
     }

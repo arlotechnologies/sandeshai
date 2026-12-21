@@ -127,8 +127,8 @@ export default function ICPBuilderPage() {
     try {
       await deleteICP(id);
       await loadICPs();
-    } catch {
-      setIcps((prev) => prev.filter((i) => i.id !== id));
+    } catch (e) {
+      alert(`Failed to delete ICP: ${e instanceof Error ? e.message : 'Error'}`);
     }
   }
 

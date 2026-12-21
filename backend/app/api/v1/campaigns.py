@@ -376,10 +376,15 @@ async def preview_campaign_email(
     user: User = Depends(get_current_user_from_header),
 ):
     """Preview rendered email for a specific lead."""
-    lead_res = await db.execute(select(Lead).where(Lead.id == body.lead_id))
+    campaign = (await db.execute(select(Campaign).where(Campaign.id == campaign_id))).scalar_one_or_none()
+    if not campaign:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Campaign not found")
+    await verify_workspace_access(workspace_id=campaign.workspace_id, user=user, db=db)
+
+    lead_res = await db.execute(select(Lead).where(Lead.id == body.lead_id, Lead.workspace_id == campaign.workspace_id))
     lead = lead_res.scalar_one_or_none()
     if not lead:
-        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Lead not found")
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Lead not found in workspace")
 
     seq_res = await db.execute(select(Sequence).where(Sequence.campaign_id == campaign_id))
     seq = seq_res.scalars().first()

@@ -2,6 +2,8 @@
 
 import LogoWhiteSmall from '@/public/images/logo/logo-white-small.svg';
 import { useTheme } from '@/src/context/ThemeContext';
+import { clearLocalSession, getLocalSession } from '@/src/lib/auth-helpers';
+import { DEMO_EMAIL, DEMO_MODE } from '@/src/lib/demo';
 import { useClerk, useUser } from '@clerk/nextjs';
 import Image from 'next/image';
 import Link from 'next/link';
@@ -85,12 +87,21 @@ export default function Sidebar() {
   });
 
   const handleLogout = async () => {
+    clearLocalSession();
+    if (DEMO_MODE) {
+      router.push('/');
+      return;
+    }
     await signOut({ redirectUrl: '/' });
   };
 
+  const localSession = getLocalSession();
   const isLight = theme === 'light';
-  const userName = user ? `${user.firstName || ''} ${user.lastName || ''}`.trim() || user.username || 'Sandesh User' : 'Sandesh User';
-  const userEmail = user?.primaryEmailAddress?.emailAddress || 'user@sandesh.ai';
+  const userName = user
+    ? `${user.firstName || ''} ${user.lastName || ''}`.trim() || user.username || 'Sandesh User'
+    : localSession?.name || (DEMO_MODE ? 'Demo User' : 'Sandesh User');
+  const userEmail =
+    user?.primaryEmailAddress?.emailAddress || localSession?.email || (DEMO_MODE ? DEMO_EMAIL : 'user@sandesh.ai');
   const avatarGradient = getAvatarGradient(userName);
   const initials = userName.split(' ').map((w: string) => w[0]).join('').slice(0, 2).toUpperCase() || 'SA';
 

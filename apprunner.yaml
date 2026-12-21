@@ -1,0 +1,50 @@
+# AWS App Runner Configuration — Sandesh AI FastAPI Backend
+# Set Source directory to `backend/` when connecting this repository in AWS App Runner.
+# Pair with Amazon RDS PostgreSQL (DATABASE_URL) and Amazon SES SMTP (BULK_SMTP_*).
+# Secrets MUST be configured in AWS App Runner Console (or AWS Secrets Manager / SSM Parameter Store).
+version: 1.0
+runtime: python311
+build:
+  commands:
+    build:
+      - pip install --no-cache-dir -r requirements.txt
+run:
+  runtime-version: 3.11.9
+  command: sh -c "exec gunicorn -w ${WEB_CONCURRENCY:-2} -k uvicorn.workers.UvicornWorker -b 0.0.0.0:${PORT:-8000} --timeout 120 --access-logfile - --error-logfile - app.main:app"
+  network:
+    port: 8000
+    env: PORT
+  env:
+    - name: ENV_NAME
+      value: production
+    - name: DEBUG
+      value: "false"
+    - name: EMAIL_MODE
+      value: production
+    - name: BULK_INLINE_WORKER
+      value: "true"
+    - name: BULK_SMTP_PORT
+      value: "587"
+    - name: BULK_SMTP_ENCRYPTION
+      value: TLS
+    - name: BULK_RATE_PER_SECOND
+      value: "14"
+    - name: BULK_CONNECTIONS
+      value: "4"
+    - name: GROQ_MODEL
+      value: openai/gpt-oss-120b
+  # Configure these via AWS Secrets Manager / SSM or Console environment secrets:
+  #   DATABASE_URL           (postgresql+asyncpg://user:pass@<rds-endpoint>:5432/nexsas?ssl=require)
+  #   DATABASE_URL_SYNC      (postgresql://user:pass@<rds-endpoint>:5432/nexsas?sslmode=require)
+  #   AUTH_SECRET            (strong 64-byte random string)
+  #   ENCRYPTION_KEY         (valid Fernet key)
+  #   N8N_WEBHOOK_SECRET     (strong random HMAC secret)
+  #   GROQ_API_KEY           (Groq API key)
+  #   APP_URL                (https://<your-vercel-app>.vercel.app)
+  #   BACKEND_URL            (https://<your-apprunner-id>.<region>.awsapprunner.com)
+  #   ALLOWED_CORS_ORIGINS   (https://<your-vercel-app>.vercel.app)
+  #   BULK_SMTP_HOST         (email-smtp.<region>.amazonaws.com)
+  #   BULK_SMTP_USERNAME     (Amazon SES SMTP username)
+  #   BULK_SMTP_PASSWORD     (Amazon SES SMTP password)
+  #   VALKEY_URL             (optional: Amazon ElastiCache Redis/Valkey endpoint)
+  #   RATE_LIMIT_REDIS_URL   (optional: Amazon ElastiCache Redis/Valkey endpoint)

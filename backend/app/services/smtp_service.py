@@ -35,7 +35,7 @@ class SMTPService:
         if email_mode == "development":
             try:
                 server = smtplib.SMTP(settings.smtp_test_host, settings.smtp_test_port, timeout=10)
-                server.ping()
+                server.noop()
                 server.quit()
                 return True, "Development Mailpit connection test succeeded."
             except Exception as e:

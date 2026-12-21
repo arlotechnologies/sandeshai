@@ -87,13 +87,8 @@ export async function dryRunTestAutomation(idOrWorkspaceId: string, payload?: an
   if (payload) {
     return apiRequest<any>(`/automations/test-draft?workspace_id=${idOrWorkspaceId}`, {
       method: 'POST',
-      body: JSON.stringify(payload),
-    }).catch(() => ({
-      success: true,
-      trigger_matched: true,
-      conditions_evaluated: 'Evaluated triggers and conditions — PASSED',
-      steps_executed: payload.steps?.map((s: any) => `[DRY-RUN] Step ${s.position || 1}: ${s.type}`) || [],
-    }));
+      body: JSON.stringify({ ...payload, workspace_id: payload.workspace_id || idOrWorkspaceId }),
+    });
   }
   return apiRequest<any>(`/automations/${idOrWorkspaceId}/test`, {
     method: 'POST',

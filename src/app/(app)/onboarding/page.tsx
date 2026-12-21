@@ -2,7 +2,9 @@
 
 import RevealAnimation from '@/src/components/animation/reveal-animation';
 import { SubmitPrimary } from '@/src/components/shared/ui/button/submit-primary';
-import { markOnboardingCompleted } from '@/src/lib/auth-helpers';
+import { useToast } from '@/src/context/ToastContext';
+import { submitOnboarding } from '@/src/lib/api/onboarding';
+import { getLocalSession, markOnboardingCompleted, setLocalSession } from '@/src/lib/auth-helpers';
 import { useRouter } from 'next/navigation';
 import { useState } from 'react';
 
@@ -17,55 +19,84 @@ const OBJECTIVES = [
 
 export default function OnboardingPage() {
   const router = useRouter();
+  const toast = useToast();
   const [step, setStep] = useState(1);
   const [loading, setLoading] = useState(false);
 
-  // Form State
   const [formData, setFormData] = useState({
-    // Step 1
-    fullName: 'Alex Vance',
-    role: 'Head of Growth',
-    // Step 2
-    companyName: 'Acme Growth Systems',
-    website: 'https://acmegrowth.com',
-    industry: 'B2B SaaS / Software',
-    // Step 3
-    productDescription: 'An AI-powered outbound sales platform that helps enterprise sales teams generate pipeline through personalized multichannels sequences.',
-    // Step 4
-    targetIndustry: 'Technology, Financial Services, Healthcare',
-    targetLocation: 'North America, Western Europe',
-    companySize: '50-500 employees',
-    decisionMakerRoles: 'VP of Sales, Chief Commercial Officer, Head of Demand Gen',
-    // Step 5
+    fullName: '',
+    role: '',
+    companyName: '',
+    website: '',
+    industry: '',
+    productDescription: '',
+    targetIndustry: '',
+    targetLocation: '',
+    companySize: '',
+    decisionMakerRoles: '',
     outreachObjective: 'Book meetings',
-    // Step 6  AI Generated ICP
-    aiGeneratedICP: {
-      title: 'High-Growth Tech Sales Leadership ICP',
-      summary: 'Sales & Revenue Executives at Mid-Market SaaS companies (50-500 FTEs) in North America looking to scale outbound SDR capacity without increasing headcount.',
-      prioritySignals: ['Recently hired VP Sales', 'Using Salesforce or HubSpot', 'Active hiring for BDRs'],
-    },
+    workspaceName: 'Sales Outreach',
   });
 
   const handleChange = (field: string, value: string) => {
     setFormData((prev) => ({ ...prev, [field]: value }));
   };
 
-  const handleNextStep = () => {
+  const handleNextStep = async () => {
+    if (step === 1 && (!formData.fullName.trim() || !formData.role.trim())) {
+      toast.error('Required fields', 'Enter your name and role to continue.');
+      return;
+    }
+    if (step === 2 && !formData.companyName.trim()) {
+      toast.error('Required field', 'Enter your company name to continue.');
+      return;
+    }
     if (step < 6) {
       setStep((prev) => prev + 1);
-    } else {
-      // Final submission
+      return;
+    }
+
+    try {
       setLoading(true);
+      const res = await submitOnboarding({
+        full_name: formData.fullName.trim(),
+        role: formData.role.trim(),
+        company_name: formData.companyName.trim(),
+        website: formData.website.trim() || undefined,
+        industry: formData.industry.trim() || undefined,
+        company_size: formData.companySize.trim() || undefined,
+        offering_name: formData.companyName.trim(),
+        offering_description: formData.productDescription.trim() || undefined,
+        target_industries: formData.targetIndustry.trim() || undefined,
+        target_locations: formData.targetLocation.trim() || undefined,
+        target_roles: formData.decisionMakerRoles.trim() || undefined,
+        primary_goal: formData.outreachObjective,
+        workspace_name: formData.workspaceName.trim() || 'Sales Outreach',
+      });
+
+      const current = getLocalSession();
+      setLocalSession({
+        id: current?.id || 'onboarded-user',
+        email: current?.email || '',
+        name: formData.fullName.trim(),
+        organizationId: res.organization.id,
+        workspaceId: res.workspace.id,
+      });
+      if (typeof window !== 'undefined') {
+        localStorage.setItem('nexsas_workspace_id', res.workspace.id);
+      }
       markOnboardingCompleted();
-      setTimeout(() => {
-        router.push('/dashboard');
-      }, 600);
+      toast.success('Workspace created', `${res.workspace.name} is ready.`);
+      router.push('/dashboard');
+    } catch (err: unknown) {
+      toast.error('Setup failed', err instanceof Error ? err.message : 'Could not save onboarding profile.');
+    } finally {
+      setLoading(false);
     }
   };
 
   return (
     <div className="min-h-screen bg-background-5 text-white/90 flex flex-col justify-between p-4 md:p-8">
-      {/* Header Bar */}
       <div className="max-w-4xl mx-auto w-full flex items-center justify-between py-4 border-b border-stroke-1/10">
         <div className="flex items-center gap-2">
           <span className="size-3 rounded-full bg-opai-purple" />
@@ -76,7 +107,6 @@ export default function OnboardingPage() {
         </div>
       </div>
 
-      {/* Progress Indicator */}
       <div className="max-w-4xl mx-auto w-full my-6">
         <div className="h-1.5 w-full bg-background-3 rounded-full overflow-hidden">
           <div
@@ -86,10 +116,8 @@ export default function OnboardingPage() {
         </div>
       </div>
 
-      {/* Main Wizard Form Card */}
       <main className="max-w-2xl mx-auto w-full flex-1 flex flex-col justify-center my-8">
         <div className="bg-background-6 border border-stroke-1/11 rounded-2xl p-6 sm:p-10 shadow-2xl backdrop-blur-xl">
-          {/* STEP 1: About you */}
           {step === 1 && (
             <RevealAnimation delay={0.1} instant>
               <div className="space-y-6">
@@ -98,7 +126,6 @@ export default function OnboardingPage() {
                   <h2 className="text-is-heading-3 font-normal text-white mt-1">Tell us about yourself</h2>
                   <p className="text-tagline-2 text-white/60 mt-1">We personalize your AI assistant based on your role.</p>
                 </div>
-
                 <div className="space-y-4">
                   <div>
                     <label className="text-tagline-3 block mb-1.5 text-white/80 font-medium">Your Name</label>
@@ -106,7 +133,7 @@ export default function OnboardingPage() {
                       type="text"
                       value={formData.fullName}
                       onChange={(e) => handleChange('fullName', e.target.value)}
-                      placeholder="Alex Vance"
+                      placeholder="Your full name"
                       className="w-full bg-background-5 border border-stroke-1/15 rounded-xl px-4 py-3 text-white focus:outline-none focus:border-opai-purple/60"
                     />
                   </div>
@@ -125,16 +152,14 @@ export default function OnboardingPage() {
             </RevealAnimation>
           )}
 
-          {/* STEP 2: Company */}
           {step === 2 && (
             <RevealAnimation delay={0.1} instant>
               <div className="space-y-6">
                 <div>
                   <span className="font-ibm-plex-mono text-tagline-4 text-opai-purple">STEP 2</span>
                   <h2 className="text-is-heading-3 font-normal text-white mt-1">Company Details</h2>
-                  <p className="text-tagline-2 text-white/60 mt-1">Used to customize your outbound domain & outreach signature.</p>
+                  <p className="text-tagline-2 text-white/60 mt-1">Used to create your organization and outreach defaults.</p>
                 </div>
-
                 <div className="space-y-4">
                   <div>
                     <label className="text-tagline-3 block mb-1.5 text-white/80 font-medium">Company Name</label>
@@ -171,23 +196,21 @@ export default function OnboardingPage() {
             </RevealAnimation>
           )}
 
-          {/* STEP 3: What do you sell? */}
           {step === 3 && (
             <RevealAnimation delay={0.1} instant>
               <div className="space-y-6">
                 <div>
                   <span className="font-ibm-plex-mono text-tagline-4 text-opai-purple">STEP 3</span>
                   <h2 className="text-is-heading-3 font-normal text-white mt-1">What do you sell?</h2>
-                  <p className="text-tagline-2 text-white/60 mt-1">Describe your product/service so AI Engine can write targeted emails.</p>
+                  <p className="text-tagline-2 text-white/60 mt-1">Helps the AI Engine write targeted outreach emails.</p>
                 </div>
-
                 <div>
                   <label className="text-tagline-3 block mb-1.5 text-white/80 font-medium">Product / Service Description</label>
                   <textarea
                     rows={5}
                     value={formData.productDescription}
                     onChange={(e) => handleChange('productDescription', e.target.value)}
-                    placeholder="Describe value prop, key pain points solved, and pricing tier..."
+                    placeholder="Describe your value proposition and key pain points solved..."
                     className="w-full bg-background-5 border border-stroke-1/15 rounded-xl p-4 text-white focus:outline-none focus:border-opai-purple/60"
                   />
                 </div>
@@ -195,7 +218,6 @@ export default function OnboardingPage() {
             </RevealAnimation>
           )}
 
-          {/* STEP 4: Who are you targeting? */}
           {step === 4 && (
             <RevealAnimation delay={0.1} instant>
               <div className="space-y-6">
@@ -204,7 +226,6 @@ export default function OnboardingPage() {
                   <h2 className="text-is-heading-3 font-normal text-white mt-1">Target Market Criteria</h2>
                   <p className="text-tagline-2 text-white/60 mt-1">Define your prospect universe.</p>
                 </div>
-
                 <div className="space-y-4">
                   <div>
                     <label className="text-tagline-3 block mb-1.5 text-white/80 font-medium">Target Industry</label>
@@ -212,6 +233,7 @@ export default function OnboardingPage() {
                       type="text"
                       value={formData.targetIndustry}
                       onChange={(e) => handleChange('targetIndustry', e.target.value)}
+                      placeholder="B2B SaaS, FinTech..."
                       className="w-full bg-background-5 border border-stroke-1/15 rounded-xl px-4 py-3 text-white focus:outline-none focus:border-opai-purple/60"
                     />
                   </div>
@@ -222,6 +244,7 @@ export default function OnboardingPage() {
                         type="text"
                         value={formData.targetLocation}
                         onChange={(e) => handleChange('targetLocation', e.target.value)}
+                        placeholder="North America, EU..."
                         className="w-full bg-background-5 border border-stroke-1/15 rounded-xl px-4 py-3 text-white focus:outline-none focus:border-opai-purple/60"
                       />
                     </div>
@@ -231,6 +254,7 @@ export default function OnboardingPage() {
                         type="text"
                         value={formData.companySize}
                         onChange={(e) => handleChange('companySize', e.target.value)}
+                        placeholder="50-500 employees"
                         className="w-full bg-background-5 border border-stroke-1/15 rounded-xl px-4 py-3 text-white focus:outline-none focus:border-opai-purple/60"
                       />
                     </div>
@@ -241,6 +265,7 @@ export default function OnboardingPage() {
                       type="text"
                       value={formData.decisionMakerRoles}
                       onChange={(e) => handleChange('decisionMakerRoles', e.target.value)}
+                      placeholder="VP Sales, Head of Growth..."
                       className="w-full bg-background-5 border border-stroke-1/15 rounded-xl px-4 py-3 text-white focus:outline-none focus:border-opai-purple/60"
                     />
                   </div>
@@ -249,7 +274,6 @@ export default function OnboardingPage() {
             </RevealAnimation>
           )}
 
-          {/* STEP 5: Outreach objective */}
           {step === 5 && (
             <RevealAnimation delay={0.1} instant>
               <div className="space-y-6">
@@ -258,7 +282,6 @@ export default function OnboardingPage() {
                   <h2 className="text-is-heading-3 font-normal text-white mt-1">Primary Objective</h2>
                   <p className="text-tagline-2 text-white/60 mt-1">What is the main goal of your outbound sequences?</p>
                 </div>
-
                 <div className="grid grid-cols-2 gap-3.5">
                   {OBJECTIVES.map((obj) => (
                     <button
@@ -279,48 +302,34 @@ export default function OnboardingPage() {
             </RevealAnimation>
           )}
 
-          {/* STEP 6: AI Generated ICP Review */}
           {step === 6 && (
             <RevealAnimation delay={0.1} instant>
               <div className="space-y-6">
-                <div className="flex items-center justify-between">
-                  <div>
-                    <span className="font-ibm-plex-mono text-tagline-4 text-opai-lemon">STEP 6  AI AGENT OUTPUT</span>
-                    <h2 className="text-is-heading-3 font-normal text-white mt-1">Generated Ideal Customer Profile</h2>
-                  </div>
-                  <span className="px-3 py-1 bg-opai-green/15 text-opai-green text-tagline-4 font-ibm-plex-mono rounded-full border border-opai-green/30">
-                    Groq AI Ready
-                  </span>
+                <div>
+                  <span className="font-ibm-plex-mono text-tagline-4 text-opai-lemon">STEP 6 — REVIEW & LAUNCH</span>
+                  <h2 className="text-is-heading-3 font-normal text-white mt-1">Confirm Your Workspace</h2>
                 </div>
-
-                <div className="bg-background-5 border border-opai-purple/30 rounded-xl p-5 space-y-4">
-                  <div className="font-inter-tight text-lg font-semibold text-white">
-                    {formData.aiGeneratedICP.title}
-                  </div>
-                  <p className="text-tagline-2 text-white/70">
-                    {formData.aiGeneratedICP.summary}
-                  </p>
-
-                  <div className="pt-2">
-                    <span className="text-tagline-4 font-ibm-plex-mono text-white/50 block mb-2 uppercase">Priority Signals</span>
-                    <div className="flex flex-wrap gap-2">
-                      {formData.aiGeneratedICP.prioritySignals.map((signal) => (
-                        <span key={signal} className="bg-background-3 px-3 py-1 rounded-lg text-tagline-3 text-white/80 border border-stroke-1/10">
-                          ? {signal}
-                        </span>
-                      ))}
-                    </div>
-                  </div>
+                <div>
+                  <label className="text-tagline-3 block mb-1.5 text-white/80 font-medium">Workspace Name</label>
+                  <input
+                    type="text"
+                    value={formData.workspaceName}
+                    onChange={(e) => handleChange('workspaceName', e.target.value)}
+                    className="w-full bg-background-5 border border-stroke-1/15 rounded-xl px-4 py-3 text-white focus:outline-none focus:border-opai-purple/60"
+                  />
                 </div>
-
+                <div className="bg-background-5 border border-opai-purple/30 rounded-xl p-5 space-y-2 text-tagline-3 font-ibm-plex-mono">
+                  <div className="flex justify-between"><span className="text-white/50">Organization</span><span className="text-white">{formData.companyName}</span></div>
+                  <div className="flex justify-between"><span className="text-white/50">Owner</span><span className="text-white">{formData.fullName} ({formData.role})</span></div>
+                  <div className="flex justify-between"><span className="text-white/50">Goal</span><span className="text-opai-green">{formData.outreachObjective}</span></div>
+                </div>
                 <p className="text-tagline-3 text-white/50 text-center">
-                  You can edit this ICP anytime under <span className="text-white">AI Studio ? ICP Builder</span>.
+                  Fine-tune your ICP anytime under <span className="text-white">AI Studio → ICP Builder</span>.
                 </p>
               </div>
             </RevealAnimation>
           )}
 
-          {/* Action Buttons */}
           <div className="flex items-center justify-between mt-8 pt-6 border-t border-stroke-1/10">
             {step > 1 ? (
               <button
@@ -333,15 +342,14 @@ export default function OnboardingPage() {
             ) : <div />}
 
             <SubmitPrimary type="button" onClick={handleNextStep} disabled={loading}>
-              {step === 6 ? (loading ? 'Launching Dashboard...' : 'Confirm & Launch Workspace') : 'Continue ?'}
+              {step === 6 ? (loading ? 'Creating Workspace...' : 'Confirm & Launch Workspace') : 'Continue →'}
             </SubmitPrimary>
           </div>
         </div>
       </main>
 
-      {/* Footer */}
       <div className="max-w-4xl mx-auto w-full text-center text-tagline-4 text-white/40 py-2">
-        Sandesh AI AI Engine connected via Groq Cloud API.
+        Sandesh AI Engine connected via Groq Cloud API.
       </div>
     </div>
   );

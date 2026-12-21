@@ -9,31 +9,39 @@ import { apiRequest } from './client';
 
 export interface SequenceStep {
   id: string;
-  sequence_id: string;
+  sequence_id?: string;
   order_index: number;
   step_type: string; // EMAIL | WAIT | CONDITION | END
+  delay_value: number;
+  delay_unit: string;
   delay_days: number;
   subject_template: string | null;
   body_template: string | null;
-  created_at: string;
+  created_at?: string;
 }
 
 export interface Sequence {
   id: string;
-  campaign_id: string;
+  workspace_id?: string;
+  campaign_id: string | null;
   name: string;
-  created_at: string;
+  description?: string | null;
+  created_at?: string;
   steps: SequenceStep[];
 }
 
 export interface SequenceCreatePayload {
-  campaign_id: string;
-  name?: string;
+  workspace_id: string;
+  campaign_id?: string | null;
+  name: string;
+  description?: string;
 }
 
 export interface StepCreatePayload {
   step_type: string;
   order_index?: number;
+  delay_value?: number;
+  delay_unit?: string;
   delay_days?: number;
   subject_template?: string;
   body_template?: string;
@@ -42,6 +50,8 @@ export interface StepCreatePayload {
 export interface StepUpdatePayload {
   step_type?: string;
   order_index?: number;
+  delay_value?: number;
+  delay_unit?: string;
   delay_days?: number;
   subject_template?: string;
   body_template?: string;
@@ -49,8 +59,11 @@ export interface StepUpdatePayload {
 
 // -- API Functions ----------------------------------------------
 
-export async function getSequences(campaignId: string): Promise<Sequence[]> {
-  return apiRequest<Sequence[]>(`/sequences?campaign_id=${campaignId}`);
+export async function getSequences(campaignId?: string, workspaceId?: string): Promise<Sequence[]> {
+  const qs = new URLSearchParams();
+  if (campaignId) qs.set('campaign_id', campaignId);
+  if (workspaceId) qs.set('workspace_id', workspaceId);
+  return apiRequest<Sequence[]>(`/sequences?${qs.toString()}`);
 }
 
 export async function createSequence(payload: SequenceCreatePayload): Promise<Sequence> {
@@ -60,10 +73,21 @@ export async function createSequence(payload: SequenceCreatePayload): Promise<Se
   });
 }
 
+export async function deleteSequence(sequenceId: string): Promise<{ message: string }> {
+  return apiRequest<{ message: string }>(`/sequences/${sequenceId}`, {
+    method: 'DELETE',
+  });
+}
+
 export async function addStep(sequenceId: string, payload: StepCreatePayload): Promise<SequenceStep> {
+  const body = {
+    ...payload,
+    delay_value: payload.delay_value ?? payload.delay_days ?? 1,
+    delay_unit: payload.delay_unit ?? 'DAYS',
+  };
   return apiRequest<SequenceStep>(`/sequences/${sequenceId}/steps`, {
     method: 'POST',
-    body: JSON.stringify(payload),
+    body: JSON.stringify(body),
   });
 }
 
@@ -72,9 +96,13 @@ export async function updateStep(
   stepId: string,
   payload: StepUpdatePayload
 ): Promise<SequenceStep> {
+  const body = {
+    ...payload,
+    ...(payload.delay_days !== undefined && payload.delay_value === undefined ? { delay_value: payload.delay_days } : {}),
+  };
   return apiRequest<SequenceStep>(`/sequences/${sequenceId}/steps/${stepId}`, {
     method: 'PATCH',
-    body: JSON.stringify(payload),
+    body: JSON.stringify(body),
   });
 }
 

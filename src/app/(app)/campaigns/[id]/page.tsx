@@ -6,10 +6,13 @@ import RevealAnimation from '@/src/components/animation/reveal-animation';
 import EmptyState from '@/src/components/app/empty-state/empty-state';
 import { CardSkeleton } from '@/src/components/app/loading-skeleton/loading-skeleton';
 import { CampaignDetail, getCampaign, pauseCampaign, previewCampaignEmail, startCampaign } from '@/src/lib/api/campaigns';
+import { getLeads } from '@/src/lib/api/leads';
+import { useToast } from '@/src/context/ToastContext';
 
 export default function CampaignDetailPage({ params }: { params: Promise<{ id: string }> }) {
   const resolvedParams = use(params);
   const campaignId = resolvedParams.id;
+  const toast = useToast();
   const [campaign, setCampaign] = useState<CampaignDetail | null>(null);
   const [loading, setLoading] = useState(true);
   const [toggling, setToggling] = useState(false);
@@ -46,8 +49,8 @@ export default function CampaignDetailPage({ params }: { params: Promise<{ id: s
         await startCampaign(campaign.id);
         setCampaign((prev: any) => ({ ...prev, status: 'ACTIVE' }));
       }
-    } catch (e: any) {
-      alert(e?.message || 'Status toggle failed');
+    } catch (e: unknown) {
+      toast.error('Status toggle failed', e instanceof Error ? e.message : 'Error');
     } finally {
       setToggling(false);
     }
@@ -57,16 +60,24 @@ export default function CampaignDetailPage({ params }: { params: Promise<{ id: s
     setLoadingPreview(true);
     setShowPreviewModal(true);
     try {
-      const prev = await previewCampaignEmail(campaignId, '00000000-0000-0000-0000-000000000001');
+      const wsId = campaign?.workspace_id;
+      const leadsRes = wsId ? await getLeads(wsId, { page: 1, page_size: 1 }).catch(() => ({ items: [] })) : { items: [] };
+      const firstLead = leadsRes.items?.[0];
+      if (!firstLead) {
+        setPreviewData({
+          to: 'No leads in workspace yet',
+          lead_name: '—',
+          company_name: '—',
+          subject: campaign?.sequence?.steps?.[0]?.subject_template || 'No subject template',
+          body: campaign?.sequence?.steps?.[0]?.body_template || 'Add a lead to preview merged template variables.',
+        });
+        return;
+      }
+      const prev = await previewCampaignEmail(campaignId, firstLead.id);
       setPreviewData(prev);
-    } catch {
-      setPreviewData({
-        to: 'prospect@domain.com',
-        lead_name: 'Lead Name',
-        company_name: 'Company Name',
-        subject: campaign?.sequence?.steps?.[0]?.subject_template || 'Outreach Subject',
-        body: campaign?.sequence?.steps?.[0]?.body_template || 'Hi {{first_name}},...',
-      });
+    } catch (err: unknown) {
+      toast.error('Preview failed', err instanceof Error ? err.message : 'Could not render preview.');
+      setPreviewData(null);
     } finally {
       setLoadingPreview(false);
     }

@@ -157,7 +157,7 @@ export default function WebhooksSettingsPage() {
                       onClick={() => handleTestWebhook(wh.id)}
                       className="px-3.5 py-1.5 rounded-lg bg-opai-cyan/20 text-opai-cyan border border-opai-cyan/30 hover:bg-opai-cyan/30 text-tagline-4 font-bold"
                     >
-                      ?? Test Dispatch
+                      Test Dispatch
                     </button>
                     <button
                       onClick={() => handleDeleteWebhook(wh.id)}
@@ -178,7 +178,7 @@ export default function WebhooksSettingsPage() {
         <RevealAnimation delay={0.1}>
           <div className="p-4 rounded-xl bg-background-6 border border-opai-cyan/30 space-y-2 font-ibm-plex-mono text-tagline-4">
             <div className="text-opai-cyan font-bold">
-              {testResult.success ? '? TEST WEBHOOK DISPATCHED SUCCESSFULLY' : '? DISPATCH TEST FAILED'}
+              {testResult.success ? '✓ TEST WEBHOOK DISPATCHED SUCCESSFULLY' : '✗ DISPATCH TEST FAILED'}
             </div>
             <div className="text-white/80">HTTP Status: {testResult.http_status}</div>
             <div className="text-white/50 text-xs truncate">Response: {testResult.response_body}</div>
@@ -189,14 +189,14 @@ export default function WebhooksSettingsPage() {
       {/* HMAC Signature Documentation */}
       <RevealAnimation delay={0.12}>
         <div className="p-6 rounded-2xl bg-background-5 border border-stroke-1/10 space-y-3 font-ibm-plex-mono text-tagline-4">
-          <h4 className="font-bold text-white text-tagline-3">?? HMAC-SHA256 Signature Verification Guide</h4>
+          <h4 className="font-bold text-white text-tagline-3">HMAC-SHA256 Signature Verification Guide</h4>
           <p className="text-white/60">
             Every outgoing webhook includes the following security headers:
           </p>
           <ul className="list-disc list-inside text-white/80 space-y-1 pl-2">
-            <li><code className="text-opai-purple">X-Sandesh AI-Signature</code>: t=timestamp,v1=sha256_hash</li>
-            <li><code className="text-opai-purple">X-Sandesh AI-Timestamp</code>: Unix timestamp</li>
-            <li><code className="text-opai-purple">X-Sandesh AI-Event-Id</code>: Unique Event UUID</li>
+            <li><code className="text-opai-purple">X-Nexsas-Signature</code>: t=timestamp,v1=sha256_hash</li>
+            <li><code className="text-opai-purple">X-Nexsas-Timestamp</code>: Unix timestamp</li>
+            <li><code className="text-opai-purple">X-Nexsas-Event-Id</code>: Unique Event UUID</li>
           </ul>
           <div className="p-3 rounded-lg bg-background-6 text-white/70 text-xs overflow-x-auto">
             <code>
@@ -215,7 +215,7 @@ export default function WebhooksSettingsPage() {
             {createdSecret ? (
               <div className="space-y-3 font-ibm-plex-mono text-tagline-3">
                 <div className="p-3 rounded-xl bg-opai-green/20 text-opai-green border border-opai-green/30">
-                  ? Webhook endpoint created!
+                  ✓ Webhook endpoint created!
                 </div>
                 <div className="text-white/70">
                   Signing Secret (Save this now, shown ONCE):

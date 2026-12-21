@@ -112,6 +112,12 @@ export default function CampaignsPage() {
           </div>
 
           <div className="flex items-center gap-3">
+            <Link
+              href="/campaigns/new"
+              className="px-4 py-2 rounded-xl bg-white/5 border border-white/10 text-white/80 hover:text-white font-ibm-plex-mono text-xs transition-all"
+            >
+              Campaign Wizard →
+            </Link>
             <button
               type="button"
               onClick={loadData}

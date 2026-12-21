@@ -1,5 +1,7 @@
 """Mailboxes API Endpoints — Credential Encryption, OAuth Connections (Google/Microsoft), IMAP/SMTP & Synchronization."""
 
+import asyncio
+import logging
 from datetime import datetime, timedelta
 from typing import Any, Dict, List, Optional
 from uuid import UUID
@@ -21,6 +23,7 @@ from app.utils.security import encrypt_secret
 
 router = APIRouter(prefix="/mailboxes", tags=["Mailboxes"])
 settings = get_settings()
+logger = logging.getLogger(__name__)
 
 
 class MailboxCreatePayload(BaseModel):
@@ -69,6 +72,53 @@ class MailboxUpdatePayload(BaseModel):
 
 class SendTestEmailPayload(BaseModel):
     recipient_email: str = Field(..., min_length=3)
+
+
+class TestCredentialsPayload(BaseModel):
+    smtp_host: str = Field(..., min_length=1)
+    smtp_port: int = 587
+    username: str = Field(..., min_length=1)
+    password: str = Field(..., min_length=1)
+    smtp_encryption: str = "TLS"
+    imap_host: Optional[str] = None
+    imap_port: Optional[int] = 993
+    imap_encryption: Optional[str] = "SSL"
+
+
+@router.post("/test-credentials")
+async def test_mailbox_credentials(
+    body: TestCredentialsPayload,
+    user: User = Depends(get_current_user_from_header),
+):
+    """Test unsaved SMTP & IMAP credentials before creating a mailbox."""
+    enc_pass = encrypt_secret(body.password)
+    ok_smtp, msg_smtp = await asyncio.to_thread(
+        SMTPService.test_connection,
+        smtp_host=body.smtp_host,
+        smtp_port=body.smtp_port,
+        username=body.username,
+        encrypted_password=enc_pass,
+        encryption=body.smtp_encryption,
+    )
+    ok_imap = True
+    msg_imap = "IMAP skipped (no host provided)"
+    if body.imap_host:
+        ok_imap, msg_imap = await asyncio.to_thread(
+            IMAPService.test_connection,
+            imap_host=body.imap_host,
+            imap_port=body.imap_port or 993,
+            username=body.username,
+            encrypted_password=enc_pass,
+            encryption=body.imap_encryption or "SSL",
+        )
+    ok = ok_smtp and ok_imap
+    return {
+        "success": ok,
+        "smtp_message": msg_smtp,
+        "imap_message": msg_imap,
+        "message": f"SMTP: {msg_smtp}" + (f" | IMAP: {msg_imap}" if body.imap_host else ""),
+        "status": "CONNECTED" if ok else "FAILED",
+    }
 
 
 @router.get("", response_model=List[Dict[str, Any]])
@@ -321,7 +371,8 @@ async def test_mailbox_connection(
         return {"success": True, "message": f"{mailbox.provider} OAuth connection verified", "status": "CONNECTED"}
 
     # Test SMTP
-    ok_smtp, msg_smtp = SMTPService.test_connection(
+    ok_smtp, msg_smtp = await asyncio.to_thread(
+        SMTPService.test_connection,
         smtp_host=mailbox.smtp_host,
         smtp_port=mailbox.smtp_port or 587,
         username=mailbox.username or mailbox.email,
@@ -333,7 +384,8 @@ async def test_mailbox_connection(
     ok_imap = True
     msg_imap = "IMAP checked"
     if mailbox.imap_host:
-        ok_imap, msg_imap = IMAPService.test_connection(
+        ok_imap, msg_imap = await asyncio.to_thread(
+            IMAPService.test_connection,
             imap_host=mailbox.imap_host,
             imap_port=mailbox.imap_port or 993,
             username=mailbox.username or mailbox.email,
@@ -349,6 +401,7 @@ async def test_mailbox_connection(
         "success": ok,
         "smtp_message": msg_smtp,
         "imap_message": msg_imap,
+        "message": f"SMTP: {msg_smtp} | IMAP: {msg_imap}",
         "status": mailbox.status,
     }
 
@@ -369,7 +422,8 @@ async def send_test_email(
 
     await verify_workspace_access(workspace_id=mailbox.workspace_id, user=user, db=db)
 
-    ok, msg_id, err = SMTPService.send_email(
+    ok, msg_id, err = await asyncio.to_thread(
+        SMTPService.send_email,
         from_email=mailbox.email,
         from_name=mailbox.from_name,
         to_email=body.recipient_email,
@@ -394,6 +448,46 @@ async def send_test_email(
     await db.commit()
 
     return {"success": True, "message": f"Test email sent to {body.recipient_email}", "message_id": msg_id}
+
+
+@router.patch("/{mailbox_id}", response_model=Dict[str, Any])
+async def update_mailbox(
+    mailbox_id: UUID,
+    body: MailboxUpdatePayload,
+    db: AsyncSession = Depends(get_db),
+    user: User = Depends(get_current_user_from_header),
+):
+    """Update mailbox settings, limits, active flag, or encrypted credentials."""
+    stmt = select(Mailbox).where(Mailbox.id == mailbox_id)
+    res = await db.execute(stmt)
+    mailbox = res.scalar_one_or_none()
+    if not mailbox:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Mailbox not found")
+
+    await verify_workspace_access(workspace_id=mailbox.workspace_id, user=user, db=db)
+
+    updates = body.model_dump(exclude_unset=True)
+    if "password" in updates:
+        pw = updates.pop("password")
+        if pw:
+            mailbox.encrypted_password = encrypt_secret(pw)
+    for key, val in updates.items():
+        if hasattr(mailbox, key) and val is not None:
+            setattr(mailbox, key, val)
+
+    await db.commit()
+    await db.refresh(mailbox)
+    return {
+        "id": str(mailbox.id),
+        "workspace_id": str(mailbox.workspace_id),
+        "display_name": mailbox.display_name,
+        "from_name": mailbox.from_name,
+        "email": mailbox.email,
+        "status": mailbox.status,
+        "daily_limit": mailbox.daily_limit,
+        "hourly_limit": mailbox.hourly_limit,
+        "is_active": mailbox.is_active,
+    }
 
 
 @router.delete("/{mailbox_id}")

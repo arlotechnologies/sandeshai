@@ -14,9 +14,10 @@ import {
   updateMemberRole,
 } from '@/src/lib/api/members';
 
-const MOCK_ORG_ID = '00000000-0000-0000-0000-000000000001';
+import { resolveActiveOrganizationId } from '@/src/lib/auth-helpers';
 
 export default function TeamMembersSettingsPage() {
+  const [orgId, setOrgId] = useState('');
   const [members, setMembers] = useState<Member[]>([]);
   const [invitations, setInvitations] = useState<Invitation[]>([]);
   const [loading, setLoading] = useState(true);
@@ -35,52 +36,33 @@ export default function TeamMembersSettingsPage() {
   async function fetchTeamData() {
     try {
       setLoading(true);
-      const mData = await getMembers(MOCK_ORG_ID);
-      const iData = await getInvitations(MOCK_ORG_ID);
+      const resolvedOrg = orgId || (await resolveActiveOrganizationId());
+      setOrgId(resolvedOrg);
+      if (!resolvedOrg) {
+        setMembers([]);
+        setInvitations([]);
+        return;
+      }
+      const [mData, iData] = await Promise.all([
+        getMembers(resolvedOrg),
+        getInvitations(resolvedOrg),
+      ]);
       setMembers(mData || []);
       setInvitations(iData || []);
     } catch {
-      setMembers([
-        {
-          id: 'mem_1',
-          organization_id: MOCK_ORG_ID,
-          user_id: 'user_owner',
-          name: 'Alex Morgan (You)',
-          email: 'alex@company.com',
-          role: 'OWNER',
-          created_at: new Date().toISOString(),
-        },
-        {
-          id: 'mem_2',
-          organization_id: MOCK_ORG_ID,
-          user_id: 'user_admin',
-          name: 'Sarah Connor',
-          email: 'sarah@company.com',
-          role: 'ADMIN',
-          created_at: new Date().toISOString(),
-        },
-      ]);
-      setInvitations([
-        {
-          id: 'inv_1',
-          organization_id: MOCK_ORG_ID,
-          email: 'david@prospectcorp.com',
-          role: 'MEMBER',
-          expires_at: new Date(Date.now() + 86400000 * 6).toISOString(),
-          created_at: new Date().toISOString(),
-        },
-      ]);
+      setMembers([]);
+      setInvitations([]);
     } finally {
       setLoading(false);
     }
   }
 
   async function handleSendInvite() {
-    if (!inviteEmail) return;
+    if (!inviteEmail || !orgId) return;
     setInviting(true);
     try {
       const res = await createInvitation({
-        organization_id: MOCK_ORG_ID,
+        organization_id: orgId,
         email: inviteEmail,
         role: inviteRole,
       });
@@ -96,21 +78,23 @@ export default function TeamMembersSettingsPage() {
   }
 
   async function handleUpdateRole(userId: string, newRole: string) {
+    if (!orgId) return;
     try {
-      await updateMemberRole(userId, MOCK_ORG_ID, newRole);
+      await updateMemberRole(userId, orgId, newRole);
       fetchTeamData();
-    } catch (e: any) {
-      alert(e?.message || 'Failed to update role');
+    } catch (e: unknown) {
+      alert(e instanceof Error ? e.message : 'Failed to update role');
     }
   }
 
   async function handleRemove(userId: string) {
+    if (!orgId) return;
     if (!confirm('Are you sure you want to remove this member from the organization?')) return;
     try {
-      await removeMember(userId, MOCK_ORG_ID);
+      await removeMember(userId, orgId);
       fetchTeamData();
-    } catch (e: any) {
-      alert(e?.message || 'Cannot remove member');
+    } catch (e: unknown) {
+      alert(e instanceof Error ? e.message : 'Cannot remove member');
     }
   }
 
@@ -118,8 +102,8 @@ export default function TeamMembersSettingsPage() {
     try {
       await revokeInvitation(invId);
       fetchTeamData();
-    } catch {
-      setInvitations(invitations.filter((i) => i.id !== invId));
+    } catch (e: unknown) {
+      alert(e instanceof Error ? e.message : 'Failed to revoke invitation');
     }
   }
 

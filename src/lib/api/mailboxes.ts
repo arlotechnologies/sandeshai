@@ -130,6 +130,22 @@ export async function testMailbox(id: string): Promise<MailboxTestResult> {
   return apiRequest<MailboxTestResult>(`/mailboxes/${id}/test`, { method: 'POST' });
 }
 
+export async function testMailboxCredentials(payload: {
+  smtp_host: string;
+  smtp_port: number;
+  username: string;
+  password: string;
+  smtp_encryption?: string;
+  imap_host?: string;
+  imap_port?: number;
+  imap_encryption?: string;
+}): Promise<MailboxTestResult> {
+  return apiRequest<MailboxTestResult>('/mailboxes/test-credentials', {
+    method: 'POST',
+    body: JSON.stringify(payload),
+  });
+}
+
 export async function sendTestEmail(
   id: string,
   recipientEmail: string

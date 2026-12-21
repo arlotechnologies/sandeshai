@@ -4,8 +4,7 @@ import { useEffect, useState } from 'react';
 import Link from 'next/link';
 import RevealAnimation from '@/src/components/animation/reveal-animation';
 import { AuditLogItem, getAuditLogs } from '@/src/lib/api/auditLogs';
-
-const MOCK_ORG_ID = '00000000-0000-0000-0000-000000000001';
+import { resolveActiveOrganizationId } from '@/src/lib/auth-helpers';
 
 export default function AuditLogSettingsPage() {
   const [logs, setLogs] = useState<AuditLogItem[]>([]);
@@ -19,32 +18,15 @@ export default function AuditLogSettingsPage() {
   async function fetchLogs() {
     try {
       setLoading(true);
-      const data = await getAuditLogs(MOCK_ORG_ID, searchAction);
+      const orgId = await resolveActiveOrganizationId();
+      if (!orgId) {
+        setLogs([]);
+        return;
+      }
+      const data = await getAuditLogs(orgId, searchAction);
       setLogs(data || []);
     } catch {
-      setLogs([
-        {
-          id: 'log_1',
-          organization_id: MOCK_ORG_ID,
-          action: 'MAILBOX_CREATED',
-          details: { email: 'outreach@company.com', provider: 'SMTP' },
-          created_at: new Date(Date.now() - 3600000 * 2).toISOString(),
-        },
-        {
-          id: 'log_2',
-          organization_id: MOCK_ORG_ID,
-          action: 'API_KEY_CREATED',
-          details: { name: 'CRM Integration Key', key_prefix: 'nx_live_ab12' },
-          created_at: new Date(Date.now() - 86400000).toISOString(),
-        },
-        {
-          id: 'log_3',
-          organization_id: MOCK_ORG_ID,
-          action: 'WEBHOOK_CREATED',
-          details: { name: 'Zapier Webhook', url: 'https://hooks.zapier.com/...' },
-          created_at: new Date(Date.now() - 86400000 * 2).toISOString(),
-        },
-      ]);
+      setLogs([]);
     } finally {
       setLoading(false);
     }

@@ -97,8 +97,8 @@ class TestPhase7ProductionReadiness(unittest.TestCase):
             db_mock.execute.return_value = mock_res_list
 
             manifest = await BackupService.create_database_backup(db_mock)
-            self.assertEqual(manifest["status"], "COMPLETED")
-            self.assertEqual(manifest["storage_bucket"], "s3-private-backups")
+            self.assertEqual(manifest["status"], "MANIFEST_ONLY")
+            self.assertEqual(manifest["storage_bucket"], "not-configured")
 
             db_mock.execute.return_value = mock_res_single
             ok, report = await BackupService.verify_restore_test(db_mock)

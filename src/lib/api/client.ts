@@ -3,6 +3,8 @@
  * Handles base API calls, authorization tokens, and uniform error responses.
  */
 
+import { DEMO_MODE } from '../demo';
+
 const getApiBase = (): string => {
   if (process.env.NEXT_PUBLIC_API_URL) {
     return process.env.NEXT_PUBLIC_API_URL;
@@ -29,8 +31,17 @@ export async function apiRequest<T>(
   options: RequestInit = {}
 ): Promise<T> {
   const token = typeof window !== 'undefined' ? localStorage.getItem('nexsas_token') : null;
-  const user = typeof window !== 'undefined' ? localStorage.getItem('nexsas_session') : null;
-  const parsedUser = user ? JSON.parse(user) : null;
+  let parsedUser: { email?: string } | null = null;
+  if (typeof window !== 'undefined') {
+    const user = localStorage.getItem('nexsas_session');
+    if (user) {
+      try {
+        parsedUser = JSON.parse(user);
+      } catch {
+        parsedUser = null;
+      }
+    }
+  }
 
   const headers: Record<string, string> = {
     'Content-Type': 'application/json',
@@ -52,22 +63,40 @@ export async function apiRequest<T>(
 
   if (!response.ok) {
     let errorDetail = 'An error occurred';
+    let errorData: unknown = undefined;
     try {
       const errJson = await response.json();
-      errorDetail = errJson.detail || errorDetail;
+      errorData = errJson;
+      if (typeof errJson.detail === 'string') {
+        errorDetail = errJson.detail;
+      } else if (Array.isArray(errJson.detail)) {
+        errorDetail = errJson.detail
+          .map((d: { loc?: unknown[]; msg?: string }) => (d?.msg ? d.msg : JSON.stringify(d)))
+          .join('; ');
+      } else if (errJson.detail) {
+        errorDetail = JSON.stringify(errJson.detail);
+      }
     } catch {
       errorDetail = response.statusText;
     }
 
-    if (response.status === 401) {
+    if (response.status === 401 && !DEMO_MODE) {
       if (typeof window !== 'undefined' && !window.location.pathname.startsWith('/sign-in') && !window.location.pathname.startsWith('/login')) {
         localStorage.removeItem('nexsas_session');
         localStorage.removeItem('nexsas_token');
       }
     }
 
-    throw new ApiError(response.status, errorDetail);
+    throw new ApiError(response.status, errorDetail, errorData);
   }
 
-  return response.json() as Promise<T>;
+  if (response.status === 204 || response.headers.get('content-length') === '0') {
+    return undefined as T;
+  }
+
+  const text = await response.text();
+  if (!text) {
+    return undefined as T;
+  }
+  return JSON.parse(text) as T;
 }

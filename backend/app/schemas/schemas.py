@@ -156,22 +156,6 @@ class OnboardingResponse(BaseModel):
 
 
 # ============================================
-# DASHBOARD SUMMARY SCHEMAS
-# ============================================
-class DashboardSummaryResponse(BaseModel):
-    user_first_name: str
-    workspace_name: str
-    organization_name: str
-    total_leads: int = 0
-    total_companies: int = 0
-    new_leads: int = 0
-    qualified_leads: int = 0
-    active_campaigns: int = 0
-    total_replies: int = 0
-    recent_leads: List["LeadResponse"] = []
-
-
-# ============================================
 # PHASE 2 DOMAIN SCHEMAS — COMPANIES & LEADS
 # ============================================
 
@@ -364,6 +348,7 @@ class LeadResponse(BaseModel):
     location: Optional[str] = None
     source: Optional[str] = "MANUAL"
     status: str = "NEW"
+    ai_score: Optional[int] = 0
     notes_summary: Optional[str] = None
     metadata_json: Optional[dict] = None
     last_contacted_at: Optional[datetime] = None

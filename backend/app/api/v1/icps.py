@@ -7,7 +7,7 @@ from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 from app.ai.services.intelligence_service import IntelligenceService
 from app.database import get_db
-from app.middleware.tenant import get_current_user_from_header
+from app.middleware.tenant import get_current_user_from_header, verify_workspace_access
 from app.models.models import ICPProfile, User
 from app.schemas.schemas import ICPCreateRequest, ICPGenerateRequest, ICPResponse, ICPUpdateRequest
 
@@ -21,6 +21,7 @@ async def list_icps(
     user: User = Depends(get_current_user_from_header),
 ):
     """List all Ideal Customer Profiles for a workspace."""
+    await verify_workspace_access(workspace_id=workspace_id, user=user, db=db)
     stmt = select(ICPProfile).where(ICPProfile.workspace_id == workspace_id).order_by(ICPProfile.created_at.desc())
     res = await db.execute(stmt)
     return res.scalars().all()
@@ -33,6 +34,7 @@ async def create_icp(
     user: User = Depends(get_current_user_from_header),
 ):
     """Create a new Ideal Customer Profile (manual mode or review save)."""
+    await verify_workspace_access(workspace_id=body.workspace_id, user=user, db=db)
     icp = ICPProfile(
         workspace_id=body.workspace_id,
         name=body.name,
@@ -63,6 +65,7 @@ async def generate_icp_draft(
     user: User = Depends(get_current_user_from_header),
 ):
     """Generate structured ICP criteria draft from natural language description (AI Mode)."""
+    await verify_workspace_access(workspace_id=body.workspace_id, user=user, db=db)
     intel_svc = IntelligenceService()
     try:
         draft = await intel_svc.generate_icp_criteria(
@@ -91,6 +94,7 @@ async def get_icp(
     icp = res.scalar_one_or_none()
     if not icp:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="ICP Profile not found")
+    await verify_workspace_access(workspace_id=icp.workspace_id, user=user, db=db)
     return icp
 
 
@@ -107,6 +111,7 @@ async def update_icp(
     icp = res.scalar_one_or_none()
     if not icp:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="ICP Profile not found")
+    await verify_workspace_access(workspace_id=icp.workspace_id, user=user, db=db)
 
     for field, value in body.model_dump(exclude_unset=True).items():
         setattr(icp, field, value)
@@ -128,6 +133,7 @@ async def delete_icp(
     icp = res.scalar_one_or_none()
     if not icp:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="ICP Profile not found")
+    await verify_workspace_access(workspace_id=icp.workspace_id, user=user, db=db)
 
     await db.delete(icp)
     await db.commit()

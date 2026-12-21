@@ -1,15 +1,19 @@
 """Email Template Catalog & AI Template Generator Endpoints."""
 
+import json
+import logging
 from typing import List, Optional
 from uuid import UUID
 from fastapi import APIRouter, Depends, Query
 from pydantic import BaseModel
 from sqlalchemy import or_, select
 from sqlalchemy.ext.asyncio import AsyncSession
+from app.ai.provider import AIProviderFactory
 from app.database import get_db
-from app.middleware.tenant import get_current_user_from_header
+from app.middleware.tenant import get_current_user_from_header, verify_workspace_access
 from app.models.models import EmailTemplate, User
 
+logger = logging.getLogger(__name__)
 router = APIRouter(prefix="/templates", tags=["Email Templates"])
 
 
@@ -70,6 +74,7 @@ async def list_templates(
 
     conditions = [EmailTemplate.is_system.is_(True)]
     if workspace_id:
+        await verify_workspace_access(workspace_id=workspace_id, user=user, db=db)
         conditions.append(EmailTemplate.workspace_id == workspace_id)
 
     stmt = select(EmailTemplate).where(or_(*conditions)).order_by(EmailTemplate.created_at.desc())
@@ -97,6 +102,7 @@ async def create_template(
     user: User = Depends(get_current_user_from_header),
 ):
     """Create custom workspace email template."""
+    await verify_workspace_access(workspace_id=body.workspace_id, user=user, db=db)
     tmpl = EmailTemplate(
         workspace_id=body.workspace_id,
         name=body.name,
@@ -118,12 +124,42 @@ async def generate_ai_template(
     body: GenerateAiTemplatePayload,
     user: User = Depends(get_current_user_from_header),
 ):
-    """Generate AI email template based on target objective and audience."""
-    subject = f"Idea for {body.audience}: {body.objective[:30]}"
-    body_text = f"Hi {{{{first_name}}}},\n\nI reached out because we help {body.audience} achieve {body.objective}.\n\nWould you be open to a quick 5-minute conversation to explore how this fits into {{{{company}}}}'s goals?\n\nBest regards,\nYour Name"
+    """Generate AI email template using Groq (with deterministic fallback if AI unavailable)."""
+    tone = body.tone or "Professional"
+    provider = AIProviderFactory.get_provider()
+    if provider.is_configured():
+        prompt = (
+            "Write a high-converting B2B cold outreach email template using placeholders "
+            "{{first_name}} and {{company}}.\n"
+            f"Objective: {body.objective}\nAudience: {body.audience}\nTone: {tone}\n"
+            'Return strict JSON: {"subject": "...", "body": "...", "recommended_category": "...", "recommended_tone": "..."}'
+        )
+        try:
+            raw = await provider.generate_text(prompt=prompt, system_prompt="You are a B2B copywriting expert. Respond only with valid JSON.")
+            cleaned = raw.strip().removeprefix("```json").removeprefix("```").removesuffix("```").strip()
+            data = json.loads(cleaned)
+            if data.get("subject") and data.get("body"):
+                return {
+                    "subject": data["subject"],
+                    "body": data["body"],
+                    "recommended_category": data.get("recommended_category", "Cold Outreach"),
+                    "recommended_tone": data.get("recommended_tone", tone),
+                    "provider": "groq",
+                }
+        except Exception as exc:
+            logger.warning(f"Groq template generation fallback: {exc}")
+
+    subject = f"Idea for {{{{company}}}}: {body.objective[:48]}"
+    body_text = (
+        f"Hi {{{{first_name}}}},\n\n"
+        f"I reached out because we help {body.audience} achieve {body.objective}.\n\n"
+        f"Would you be open to a quick 5-minute conversation to explore how this fits into {{{{company}}}}'s goals?\n\n"
+        "Best regards,\nYour Name"
+    )
     return {
         "subject": subject,
         "body": body_text,
         "recommended_category": "Cold Outreach",
-        "recommended_tone": body.tone or "Professional",
+        "recommended_tone": tone,
+        "provider": "fallback",
     }

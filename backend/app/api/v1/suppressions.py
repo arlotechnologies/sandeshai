@@ -8,7 +8,7 @@ from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 from app.database import get_db
 from app.middleware.tenant import get_current_user_from_header, verify_workspace_access
-from app.models.models import AuditLog, Lead, SuppressionList, User
+from app.models.models import AuditLog, Lead, LeadStatus, SuppressionList, User
 
 router = APIRouter(prefix="/suppressions", tags=["Suppression List"])
 
@@ -69,7 +69,7 @@ async def add_suppression(
         l_res = await db.execute(l_stmt)
         lead = l_res.scalar_one_or_none()
         if lead:
-            lead.status = "UNSUBSCRIBED"
+            lead.status = LeadStatus.UNSUBSCRIBED
 
         db.add(AuditLog(workspace_id=body.workspace_id, user_id=user.id, action="SUPPRESSION_ADDED", details={"email": norm_email}))
         await db.commit()

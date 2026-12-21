@@ -65,7 +65,8 @@ async def update_member_role(
     user: User = Depends(get_current_user_from_header),
     _: MemberRole = Depends(require_permission("members:update")),
 ):
-    """Update member role."""
+    """Update member role (only OWNER may promote to or modify an OWNER)."""
+    actor_role = _
     stmt = select(OrganizationMember).where(
         OrganizationMember.organization_id == organization_id,
         OrganizationMember.user_id == user_id,
@@ -74,6 +75,25 @@ async def update_member_role(
     mem = res.scalar_one_or_none()
     if not mem:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Member not found")
+
+    if (mem.role == MemberRole.OWNER or body.role == MemberRole.OWNER) and actor_role != MemberRole.OWNER:
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="Only an Organization Owner can assign or modify the OWNER role.",
+        )
+
+    if mem.role == MemberRole.OWNER and body.role != MemberRole.OWNER:
+        owners = (await db.execute(
+            select(OrganizationMember).where(
+                OrganizationMember.organization_id == organization_id,
+                OrganizationMember.role == MemberRole.OWNER,
+            )
+        )).scalars().all()
+        if len(owners) <= 1:
+            raise HTTPException(
+                status_code=status.HTTP_400_BAD_REQUEST,
+                detail="Cannot demote the sole Organization Owner. Transfer ownership first.",
+            )
 
     mem.role = body.role
     await db.commit()

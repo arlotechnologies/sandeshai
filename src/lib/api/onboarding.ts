@@ -35,12 +35,8 @@ export interface OnboardingResponse {
 // -- API Functions ----------------------------------------------
 
 export async function submitOnboarding(payload: OnboardingPayload): Promise<OnboardingResponse> {
-  return apiRequest<OnboardingResponse>('/onboarding/submit', {
+  return apiRequest<OnboardingResponse>('/onboarding', {
     method: 'POST',
     body: JSON.stringify(payload),
   });
-}
-
-export async function getOnboardingStatus(): Promise<{ completed: boolean }> {
-  return apiRequest<{ completed: boolean }>('/onboarding/status');
 }

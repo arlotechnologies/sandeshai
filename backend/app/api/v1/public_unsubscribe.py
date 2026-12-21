@@ -6,7 +6,7 @@ from pydantic import BaseModel
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 from app.database import get_db
-from app.models.models import CampaignActivity, CampaignLead, Lead, SuppressionList
+from app.models.models import CampaignActivity, CampaignLead, Lead, LeadStatus, SuppressionList
 from app.utils.unsubscribe import verify_unsubscribe_token
 
 router = APIRouter(tags=["Public Unsubscribe"])
@@ -63,7 +63,7 @@ async def process_unsubscribe(
     lead_res = await db.execute(lead_stmt)
     lead = lead_res.scalar_one_or_none()
     if lead:
-        lead.status = "UNSUBSCRIBED"
+        lead.status = LeadStatus.UNSUBSCRIBED
 
     # 3. Cancel all pending campaign steps for this lead
     cleads_stmt = select(CampaignLead).where(CampaignLead.lead_id == lead_id, CampaignLead.workspace_id == ws_id)

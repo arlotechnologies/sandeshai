@@ -37,10 +37,12 @@ router = APIRouter(prefix="/dashboard", tags=["Dashboard"])
 @router.get("/summary", response_model=DashboardSummaryResponse)
 async def get_dashboard_summary(
     workspace_id: Optional[UUID] = None,
+    days: int = 7,
     user: User = Depends(get_current_user_from_header),
     db: AsyncSession = Depends(get_db),
 ):
     """Get production dashboard metrics computed exclusively from live workspace database records."""
+    days = max(1, min(90, int(days or 7)))
     # Find user's active workspace
     ws = None
     if workspace_id:
@@ -164,9 +166,14 @@ async def get_dashboard_summary(
     deals_res = await db.execute(deals_stmt)
     open_opportunities, pipeline_value = deals_res.one()
 
-    # 6. Rates Calculations
-    total_emails_sent = int(sent_from_cmp)
-    total_replies = int(replies_from_cmp)
+    # 6. Rates Calculations (combine campaign counters with direct transactional emails when present)
+    email_sent_rows_res = await db.execute(
+        select(func.count(Email.id)).where(Email.workspace_id == ws.id, Email.sent_at.isnot(None))
+    )
+    direct_emails_sent = int(email_sent_rows_res.scalar() or 0)
+    total_emails_sent = max(int(sent_from_cmp), direct_emails_sent)
+    inbox_replies_res = await db.execute(select(func.count(EmailMessage.id)).where(EmailMessage.workspace_id == ws.id))
+    total_replies = max(int(replies_from_cmp), int(inbox_replies_res.scalar() or 0))
     bounces = int(bounced_from_cmp)
 
     reply_rate = round((total_replies / total_emails_sent * 100), 1) if total_emails_sent > 0 else 0.0
@@ -193,13 +200,13 @@ async def get_dashboard_summary(
         "negative": round((neg_c / tot_sent * 100)) if tot_sent > 0 else 0,
     }
 
-    # 8. Real Weekly Volume (Past 7 days)
+    # 8. Real Volume (Past N days)
     weekly_volume = []
-    for i in range(6, -1, -1):
+    for i in range(days - 1, -1, -1):
         day_date = (datetime.utcnow() - timedelta(days=i)).date()
         day_start = datetime.combine(day_date, datetime.min.time())
         day_end = datetime.combine(day_date, datetime.max.time())
-        day_name = day_date.strftime("%a")
+        day_name = day_date.strftime("%a") if days <= 7 else day_date.strftime("%b %d")
 
         sent_stmt = select(func.count(Email.id)).where(
             Email.workspace_id == ws.id,
@@ -235,11 +242,12 @@ async def get_dashboard_summary(
     )
     audit_res = await db.execute(audit_stmt)
     for a in audit_res.scalars().all():
+        details = a.details if isinstance(a.details, dict) else {}
         activities.append({
             "id": str(a.id),
             "type": a.action.lower(),
             "title": a.action.replace("_", " ").title(),
-            "description": a.details.get("email") or a.details.get("to_email") or a.action,
+            "description": details.get("email") or details.get("to_email") or a.action,
             "time": a.created_at.strftime("%I:%M %p"),
             "created_at": a.created_at.isoformat(),
         })

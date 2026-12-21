@@ -167,19 +167,19 @@ export default function PublicPricingPage() {
                   <div className="border-t border-stroke-1/10 pt-4 space-y-2.5 font-ibm-plex-mono text-tagline-4 text-white/80">
                     <div className="flex items-center gap-2">
                       <span className="text-opai-green font-bold">✓</span>
-                      <span>{p.features?.mailboxes ?? 'Unlimited'} Connected Mailboxes</span>
+                      <span>{p.features?.mailboxes == null ? 'Unlimited' : p.features.mailboxes.toLocaleString()} Connected Mailboxes</span>
                     </div>
                     <div className="flex items-center gap-2">
                       <span className="text-opai-green font-bold">✓</span>
-                      <span>{(p.features?.monthly_email_sends ?? 50000).toLocaleString()} Monthly Emails</span>
+                      <span>{p.features?.monthly_email_sends == null ? 'Unlimited' : p.features.monthly_email_sends.toLocaleString()} Monthly Emails</span>
                     </div>
                     <div className="flex items-center gap-2">
                       <span className="text-opai-green font-bold">✓</span>
-                      <span>{(p.features?.ai_generations ?? 3000).toLocaleString()} AI Generations</span>
+                      <span>{p.features?.ai_generations == null ? 'Unlimited' : p.features.ai_generations.toLocaleString()} AI Generations</span>
                     </div>
                     <div className="flex items-center gap-2">
                       <span className="text-opai-green font-bold">✓</span>
-                      <span>{p.features?.active_campaigns ?? 'Unlimited'} Active Campaigns</span>
+                      <span>{p.features?.active_campaigns == null ? 'Unlimited' : p.features.active_campaigns.toLocaleString()} Active Campaigns</span>
                     </div>
                   </div>
                 </div>

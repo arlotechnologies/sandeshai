@@ -217,8 +217,9 @@ export async function getLeads(
   return apiRequest<PaginatedResponse<Lead>>(`/leads?${qs.toString()}`);
 }
 
-export async function getLead(id: string): Promise<Lead> {
-  return apiRequest<Lead>(`/leads/${id}`);
+export async function getLead(id: string, workspaceId?: string): Promise<Lead> {
+  const qs = workspaceId ? `?workspace_id=${workspaceId}` : '';
+  return apiRequest<Lead>(`/leads/${id}${qs}`);
 }
 
 export async function createLead(payload: LeadCreatePayload): Promise<Lead> {
@@ -228,19 +229,21 @@ export async function createLead(payload: LeadCreatePayload): Promise<Lead> {
   });
 }
 
-export async function updateLead(id: string, payload: LeadUpdatePayload): Promise<Lead> {
-  return apiRequest<Lead>(`/leads/${id}`, {
+export async function updateLead(id: string, payload: LeadUpdatePayload, workspaceId?: string): Promise<Lead> {
+  const qs = workspaceId ? `?workspace_id=${workspaceId}` : '';
+  return apiRequest<Lead>(`/leads/${id}${qs}`, {
     method: 'PATCH',
     body: JSON.stringify(payload),
   });
 }
 
-export async function deleteLead(id: string): Promise<{ message: string }> {
-  return apiRequest<{ message: string }>(`/leads/${id}`, { method: 'DELETE' });
+export async function deleteLead(id: string, workspaceId?: string): Promise<void> {
+  const qs = workspaceId ? `?workspace_id=${workspaceId}` : '';
+  await apiRequest<void>(`/leads/${id}${qs}`, { method: 'DELETE' });
 }
 
-export async function bulkLeadAction(payload: BulkActionPayload): Promise<{ message: string }> {
-  return apiRequest<{ message: string }>('/leads/bulk-action', {
+export async function bulkLeadAction(payload: BulkActionPayload): Promise<{ message: string; updated_count?: number }> {
+  return apiRequest<{ message: string; updated_count?: number }>('/leads/bulk', {
     method: 'POST',
     body: JSON.stringify(payload),
   });
@@ -248,12 +251,14 @@ export async function bulkLeadAction(payload: BulkActionPayload): Promise<{ mess
 
 // -- Notes ------------------------------------------------------
 
-export async function getLeadNotes(leadId: string): Promise<LeadNote[]> {
-  return apiRequest<LeadNote[]>(`/leads/${leadId}/notes`);
+export async function getLeadNotes(leadId: string, workspaceId?: string): Promise<LeadNote[]> {
+  const qs = workspaceId ? `?workspace_id=${workspaceId}` : '';
+  return apiRequest<LeadNote[]>(`/leads/${leadId}/notes${qs}`);
 }
 
-export async function createLeadNote(leadId: string, content: string): Promise<LeadNote> {
-  return apiRequest<LeadNote>(`/leads/${leadId}/notes`, {
+export async function createLeadNote(leadId: string, content: string, workspaceId?: string): Promise<LeadNote> {
+  const qs = workspaceId ? `?workspace_id=${workspaceId}` : '';
+  return apiRequest<LeadNote>(`/leads/${leadId}/notes${qs}`, {
     method: 'POST',
     body: JSON.stringify({ content }),
   });
@@ -262,16 +267,19 @@ export async function createLeadNote(leadId: string, content: string): Promise<L
 export async function updateLeadNote(
   leadId: string,
   noteId: string,
-  content: string
+  content: string,
+  workspaceId?: string
 ): Promise<LeadNote> {
-  return apiRequest<LeadNote>(`/leads/${leadId}/notes/${noteId}`, {
+  const qs = workspaceId ? `?workspace_id=${workspaceId}` : '';
+  return apiRequest<LeadNote>(`/leads/${leadId}/notes/${noteId}${qs}`, {
     method: 'PATCH',
     body: JSON.stringify({ content }),
   });
 }
 
-export async function deleteLeadNote(leadId: string, noteId: string): Promise<{ message: string }> {
-  return apiRequest<{ message: string }>(`/leads/${leadId}/notes/${noteId}`, {
+export async function deleteLeadNote(leadId: string, noteId: string, workspaceId?: string): Promise<void> {
+  const qs = workspaceId ? `?workspace_id=${workspaceId}` : '';
+  await apiRequest<void>(`/leads/${leadId}/notes/${noteId}${qs}`, {
     method: 'DELETE',
   });
 }
@@ -298,8 +306,9 @@ export async function deleteTag(id: string): Promise<{ message: string }> {
 
 // -- Activities -------------------------------------------------
 
-export async function getLeadActivities(leadId: string): Promise<LeadActivity[]> {
-  return apiRequest<LeadActivity[]>(`/leads/${leadId}/activities`);
+export async function getLeadActivities(leadId: string, workspaceId?: string): Promise<LeadActivity[]> {
+  const qs = workspaceId ? `?workspace_id=${workspaceId}` : '';
+  return apiRequest<LeadActivity[]>(`/leads/${leadId}/activities${qs}`);
 }
 
 // -- CSV Import -------------------------------------------------
@@ -307,21 +316,21 @@ export async function getLeadActivities(leadId: string): Promise<LeadActivity[]>
 export async function previewCSVImport(
   payload: CSVImportPreviewPayload
 ): Promise<CSVImportPreviewResponse> {
-  return apiRequest<CSVImportPreviewResponse>('/imports/preview', {
+  return apiRequest<CSVImportPreviewResponse>('/leads/import/preview', {
     method: 'POST',
     body: JSON.stringify(payload),
   });
 }
 
 export async function executeCSVImport(payload: CSVImportExecutePayload): Promise<CSVImportResult> {
-  return apiRequest<CSVImportResult>('/imports/execute', {
+  return apiRequest<CSVImportResult>('/leads/import', {
     method: 'POST',
     body: JSON.stringify(payload),
   });
 }
 
 export async function getImportHistory(workspaceId: string): Promise<ImportHistory[]> {
-  return apiRequest<ImportHistory[]>(`/imports/history?workspace_id=${workspaceId}`);
+  return apiRequest<ImportHistory[]>(`/leads/import/history?workspace_id=${workspaceId}`);
 }
 
 // -- AI Lead Intelligence & Personalization ----------------------

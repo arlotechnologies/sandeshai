@@ -1,7 +1,7 @@
 """Outreach Abuse Monitoring & Safety Signal Service."""
 
 import logging
-from typing import Dict, Tuple
+from typing import Any, Dict, Tuple
 from uuid import UUID
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession

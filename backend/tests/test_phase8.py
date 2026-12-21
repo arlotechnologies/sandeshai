@@ -30,17 +30,36 @@ class TestPhase8ReleaseGate(unittest.TestCase):
         # 2. SQLite prohibited in production mode
         sqlite_settings = Settings(
             env_name="production",
+            debug=False,
             auth_secret="strong_production_secret_key_123456789",
+            encryption_key="nXC-9-kYjw6nNpwkracki-6--xx9yWyrbd4yeZbbzhM=",
+            n8n_webhook_secret="strong_n8n_webhook_secret_123456789",
             database_url="sqlite+aiosqlite:///./test.db",
         )
         with self.assertRaises(ValueError) as ctx:
             validate_production_secrets(sqlite_settings)
         self.assertIn("SQLite database is prohibited", str(ctx.exception))
 
-        # 3. Valid production configuration
+        # 3. Default n8n_webhook_secret rejected in production
+        weak_n8n = Settings(
+            env_name="production",
+            debug=False,
+            auth_secret="strong_production_secret_key_123456789",
+            encryption_key="nXC-9-kYjw6nNpwkracki-6--xx9yWyrbd4yeZbbzhM=",
+            n8n_webhook_secret="change-me",
+            database_url="postgresql+asyncpg://user:pass@localhost/db",
+        )
+        with self.assertRaises(ValueError) as ctx:
+            validate_production_secrets(weak_n8n)
+        self.assertIn("n8n_webhook_secret", str(ctx.exception))
+
+        # 4. Valid production configuration
         valid_settings = Settings(
             env_name="production",
+            debug=False,
             auth_secret="strong_production_secret_key_123456789",
+            encryption_key="nXC-9-kYjw6nNpwkracki-6--xx9yWyrbd4yeZbbzhM=",
+            n8n_webhook_secret="strong_n8n_webhook_secret_123456789",
             database_url="postgresql+asyncpg://user:pass@localhost/db",
         )
         validate_production_secrets(valid_settings) # Should pass cleanly without error
@@ -72,7 +91,7 @@ class TestPhase8ReleaseGate(unittest.TestCase):
             db_mock.execute.return_value = mock_res_list
 
             manifest = await BackupService.create_database_backup(db_mock)
-            self.assertEqual(manifest["status"], "COMPLETED")
+            self.assertEqual(manifest["status"], "MANIFEST_ONLY")
 
             db_mock.execute.return_value = mock_res_single
             ok, report = await BackupService.verify_restore_test(db_mock)

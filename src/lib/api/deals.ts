@@ -68,19 +68,22 @@ export async function createDeal(payload: DealCreatePayload): Promise<Deal> {
   });
 }
 
-export async function updateDeal(id: string, payload: DealUpdatePayload): Promise<Deal> {
-  return apiRequest<Deal>(`/deals/${id}`, {
+export async function updateDeal(id: string, payload: DealUpdatePayload, workspaceId?: string): Promise<Deal> {
+  const qs = workspaceId ? `?workspace_id=${workspaceId}` : '';
+  return apiRequest<Deal>(`/deals/${id}${qs}`, {
     method: 'PATCH',
     body: JSON.stringify(payload),
   });
 }
 
-export async function deleteDeal(id: string): Promise<{ message: string }> {
-  return apiRequest<{ message: string }>(`/deals/${id}`, { method: 'DELETE' });
+export async function deleteDeal(id: string, workspaceId?: string): Promise<void> {
+  const qs = workspaceId ? `?workspace_id=${workspaceId}` : '';
+  await apiRequest<void>(`/deals/${id}${qs}`, { method: 'DELETE' });
 }
 
-export async function moveDealStage(id: string, stageId: string): Promise<Deal> {
-  return apiRequest<Deal>(`/deals/${id}/stage`, {
+export async function moveDealStage(id: string, stageId: string, workspaceId?: string): Promise<Deal> {
+  const qs = workspaceId ? `?workspace_id=${workspaceId}` : '';
+  return apiRequest<Deal>(`/deals/${id}/stage${qs}`, {
     method: 'PATCH',
     body: JSON.stringify({ stage_id: stageId }),
   });

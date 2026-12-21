@@ -6,7 +6,7 @@ from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 from app.ai.providers.groq import GroqProvider
 from app.database import get_db
-from app.middleware.tenant import get_current_user_from_header
+from app.middleware.tenant import get_current_user_from_header, verify_workspace_access
 from app.models.models import AIGeneration, ICPProfile, Lead, LeadIntelligence, User
 from app.schemas.schemas import AIHealthResponse
 
@@ -28,6 +28,7 @@ async def get_ai_insights(
     user: User = Depends(get_current_user_from_header),
 ):
     """Retrieve workspace AI fit score distribution, top prospects, and missing data insights."""
+    await verify_workspace_access(workspace_id=workspace_id, user=user, db=db)
     # 1. Fit Distribution
     stmt = (
         select(LeadIntelligence.final_score)

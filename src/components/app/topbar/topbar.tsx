@@ -25,25 +25,32 @@ import {
   markNotificationRead,
   NotificationItem,
 } from '@/src/lib/api/notifications';
-import { getActiveWorkspaceId } from '@/src/lib/auth-helpers';
+import { resolveActiveWorkspaceId } from '@/src/lib/auth-helpers';
+import { DEMO_MODE } from '@/src/lib/demo';
 
 const PAGE_TITLES: Record<string, { title: string; subtitle?: string }> = {
-  '/dashboard': { title: 'Customer Dashboard', subtitle: 'ASLI Mail operations & campaign center' },
-  '/dashboard-archived': { title: 'Archived Dashboard', subtitle: 'Preserved legacy overview' },
+  '/dashboard': { title: 'Command Center', subtitle: 'Live outreach KPIs, inbox priorities & AI insights' },
+  '/dashboard-archived': { title: 'Command Center', subtitle: 'Live outreach KPIs, inbox priorities & AI insights' },
+  '/copilot': { title: 'Sandesh AI Copilot', subtitle: 'Autonomous outreach strategist & command runner' },
   '/leads': { title: 'Prospect Directory', subtitle: 'Manage your leads & AI intent fit scores' },
   '/companies': { title: 'Target Accounts', subtitle: 'Company intelligence & tech stack inferences' },
   '/ai/icp': { title: 'AI ICP Studio', subtitle: 'Define ideal customer buyer personas' },
+  '/ai/insights': { title: 'AI Insights', subtitle: 'Fit score distribution & high-intent signals' },
   '/campaigns': { title: 'Outreach Campaigns', subtitle: 'Multi-channel automated campaigns' },
   '/sequences': { title: 'Sequences', subtitle: 'Automated email sequence steps' },
   '/inbox': { title: 'Unified Inbox', subtitle: 'Classified prospect replies & AI drafting' },
   '/crm': { title: 'CRM Pipeline', subtitle: 'Manage deal stages and revenue velocity' },
   '/analytics': { title: 'Analytics & Reporting', subtitle: 'Deliverability & conversion insights' },
   '/automations': { title: 'Automations Engine', subtitle: 'n8n workflows & event-driven triggers' },
+  '/domains': { title: 'Sending Domains', subtitle: 'DKIM, SPF, DMARC verification & warmup' },
+  '/email-logs': { title: 'Email Logs', subtitle: 'Live delivery events, bounces & opens' },
+  '/agent': { title: 'AI Reply Agent', subtitle: 'Autonomous triage & reply policy controls' },
+  '/developers': { title: 'Developers & API', subtitle: 'REST API keys, transactional send & webhooks' },
   '/experiments': { title: 'A/B Experiments', subtitle: 'Subject line & email copy variants' },
   '/templates': { title: 'Email Templates', subtitle: 'High-converting copy library' },
   '/settings': { title: 'Settings', subtitle: 'Workspace & outreach configuration' },
+  '/platform-admin': { title: 'Platform Admin', subtitle: 'Operator controls, health & readiness' },
   '/onboarding': { title: 'Workspace Setup', subtitle: 'Configure domain & email mailboxes' },
-  '/pricing': { title: 'Pricing & Plans', subtitle: 'Upgrade workspace plan & capacity' },
 };
 
 function formatTimeAgo(dateStr: string) {
@@ -72,7 +79,6 @@ export default function Topbar() {
 
   const notifRef = useRef<HTMLDivElement>(null);
   const isLight = theme === 'light';
-  const workspaceId = getActiveWorkspaceId();
 
   // Determine active page title
   const matchedKey = Object.keys(PAGE_TITLES).find(
@@ -83,6 +89,8 @@ export default function Topbar() {
   // Load real notifications
   const loadNotifications = async () => {
     try {
+      const workspaceId = await resolveActiveWorkspaceId();
+      if (!workspaceId) return;
       const [notifs, unreadRes] = await Promise.all([
         getNotifications(workspaceId, false, 20).catch(() => []),
         getUnreadNotificationCount(workspaceId).catch(() => ({ unread_count: 0 })),
@@ -99,7 +107,7 @@ export default function Topbar() {
     loadNotifications();
     const interval = setInterval(loadNotifications, 30000);
     return () => clearInterval(interval);
-  }, [workspaceId]);
+  }, []);
 
   // Close notifications popover on click outside
   useEffect(() => {
@@ -114,6 +122,8 @@ export default function Topbar() {
 
   const markAllRead = async () => {
     try {
+      const workspaceId = await resolveActiveWorkspaceId();
+      if (!workspaceId) return;
       await markAllNotificationsRead(workspaceId);
       setNotifications((prev) => prev.map((n) => ({ ...n, is_read: true })));
       setUnreadCount(0);
@@ -124,6 +134,8 @@ export default function Topbar() {
 
   const markSingleRead = async (id: string) => {
     try {
+      const workspaceId = await resolveActiveWorkspaceId();
+      if (!workspaceId) return;
       await markNotificationRead(id, workspaceId);
       setNotifications((prev) =>
         prev.map((n) => (n.id === id ? { ...n, is_read: true } : n))
@@ -354,20 +366,6 @@ export default function Topbar() {
         {/* Separator */}
         <div className={`h-8 w-px ${isLight ? 'bg-slate-200' : 'bg-white/10'}`} />
 
-        {/* Contact Link */}
-        <Link
-          href="/contact"
-          className={`flex items-center gap-1.5 px-3 py-2 rounded-xl font-inter-tight text-tagline-3 font-medium transition-all cursor-pointer border ${
-            isLight
-              ? 'text-slate-600 border-slate-200 hover:text-indigo-600 hover:border-indigo-200 hover:bg-indigo-50/60'
-              : 'text-white/60 border-white/10 hover:text-white hover:border-white/20 hover:bg-white/5'
-          }`}
-          title="Contact Us"
-        >
-          <MailIcon className="size-4" />
-          <span className="hidden sm:inline">Contact</span>
-        </Link>
-
         {/* Support Link */}
         <Link
           href="/contact"
@@ -382,15 +380,29 @@ export default function Topbar() {
           <span className="hidden sm:inline">Support</span>
         </Link>
 
-        {/* Clerk User Button */}
+        {/* User Avatar / Demo Badge */}
         <div className="flex items-center pl-1">
-          <UserButton
-            appearance={{
-              elements: {
-                avatarBox: 'w-8 h-8 rounded-full border border-indigo-500/30 shadow-xs',
-              },
-            }}
-          />
+          {DEMO_MODE ? (
+            <span
+              className={`inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full font-ibm-plex-mono text-[11px] font-semibold border ${
+                isLight
+                  ? 'bg-indigo-50 text-indigo-700 border-indigo-200'
+                  : 'bg-indigo-500/15 text-indigo-300 border-indigo-500/30'
+              }`}
+              title="Local Demo Mode Active"
+            >
+              <span className="size-1.5 rounded-full bg-emerald-500" />
+              DEMO
+            </span>
+          ) : (
+            <UserButton
+              appearance={{
+                elements: {
+                  avatarBox: 'w-8 h-8 rounded-full border border-indigo-500/30 shadow-xs',
+                },
+              }}
+            />
+          )}
         </div>
       </div>
     </header>

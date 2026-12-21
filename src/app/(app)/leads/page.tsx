@@ -63,9 +63,9 @@ export default function LeadsPage() {
         title: l.job_title || 'Decision Maker',
         company: l.company_name || 'Organization',
         location: l.location || l.country || 'Global',
-        score: (l.metadata_json?.ai_score as number) || 50,
+        score: Number((l as ApiLead & { ai_score?: number }).ai_score ?? (l.metadata_json?.ai_score as number) ?? 0),
         status: l.status || 'NEW',
-        campaign: 'Active Sequence',
+        campaign: l.source || 'MANUAL',
         lastActivity: l.last_contacted_at ? new Date(l.last_contacted_at).toLocaleDateString() : 'New',
         avatarBg: 'from-opai-purple to-opai-cyan',
       }));
@@ -189,6 +189,12 @@ export default function LeadsPage() {
           </div>
 
           <div className="flex items-center gap-3">
+            <Link
+              href="/leads/import"
+              className="px-4 py-2 rounded-xl bg-white/5 border border-white/10 text-white/80 hover:text-white font-ibm-plex-mono text-xs transition-all"
+            >
+              Import CSV
+            </Link>
             <button
               type="button"
               onClick={loadData}

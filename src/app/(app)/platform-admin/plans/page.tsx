@@ -3,11 +3,23 @@
 import { useEffect, useState } from 'react';
 import Link from 'next/link';
 import RevealAnimation from '@/src/components/animation/reveal-animation';
-import { getPublicPlans, Plan } from '@/src/lib/api/plans';
+import { apiRequest } from '@/src/lib/api/client';
+
+interface AdminPlan {
+  id: string;
+  code: string;
+  name: string;
+  description?: string;
+  status: string;
+  is_public: boolean;
+  monthly_price: number;
+  yearly_price?: number;
+}
 
 export default function PlatformAdminPlansPage() {
-  const [plans, setPlans] = useState<Plan[]>([]);
+  const [plans, setPlans] = useState<AdminPlan[]>([]);
   const [loading, setLoading] = useState(true);
+  const [error, setError] = useState<string | null>(null);
 
   useEffect(() => {
     fetchPlans();
@@ -16,14 +28,12 @@ export default function PlatformAdminPlansPage() {
   async function fetchPlans() {
     try {
       setLoading(true);
-      const data = await getPublicPlans();
+      setError(null);
+      const data = await apiRequest<AdminPlan[]>('/platform-admin/plans');
       setPlans(data || []);
-    } catch {
-      setPlans([
-        { id: '1', code: 'FREE', name: 'Free Starter', description: 'Solo founders', currency: 'USD', monthly_price: 0, features: { mailboxes: 2 } },
-        { id: '2', code: 'STARTER', name: 'Growth Starter', description: 'Growing outreach', currency: 'USD', monthly_price: 4900, features: { mailboxes: 5 } },
-        { id: '3', code: 'PRO', name: 'Professional Scale', description: 'AI intelligence', currency: 'USD', monthly_price: 14900, features: { mailboxes: 20 } },
-      ]);
+    } catch (err: unknown) {
+      setError(err instanceof Error ? err.message : 'Unable to load plans (admin privileges required).');
+      setPlans([]);
     } finally {
       setLoading(false);
     }
