@@ -121,6 +121,8 @@ class User(Base):
     is_platform_admin: Mapped[bool] = mapped_column(Boolean, default=False, index=True)
     avatar_url: Mapped[Optional[str]] = mapped_column(String(512))
     role_in_app: Mapped[Optional[str]] = mapped_column(String(100))
+    auth_provider: Mapped[Optional[str]] = mapped_column(String(30))
+    external_auth_id: Mapped[Optional[str]] = mapped_column(String(255), index=True)
     created_at: Mapped[datetime] = mapped_column(DateTime, default=datetime.utcnow)
     updated_at: Mapped[datetime] = mapped_column(DateTime, default=datetime.utcnow, onupdate=datetime.utcnow)
 

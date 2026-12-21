@@ -7,8 +7,8 @@ import { PrimaryLinkButton } from '@/src/components/shared/ui/button/primary-lin
 import { MobileMenuProvider, useMobileMenuContext } from '@/src/context/MobileMenuContext';
 import { mobileMenuData } from '@/src/data/mobile-meu';
 import { useNavbarScroll } from '@/src/hooks/useScrollHeader';
+import { useArloAuth } from '@/src/context/ArloAuthContext';
 import { cn } from '@/src/utils/cn';
-import { Show, UserButton } from '@clerk/nextjs';
 import Image from 'next/image';
 import Link from 'next/link';
 import MobileMenu from '../mobile-menu/mobile-menu';
@@ -36,6 +36,7 @@ const AUTH_NAV_ITEMS = [
 const NavbarInner = () => {
   const { toggleMenu } = useMobileMenuContext();
   const { isScrolled } = useNavbarScroll(150);
+  const { isSignedIn, user, signOut } = useArloAuth();
 
   return (
     <header
@@ -68,68 +69,70 @@ const NavbarInner = () => {
           </Link>
 
           {/* Guest Navigation */}
-          <Show when="signed-out">
-            <ul className="relative hidden items-center gap-6 lg:flex">
-              {GUEST_NAV_ITEMS.map(({ label, href }) => (
-                <li key={label} className="nav-link-item group/nav-item relative py-2">
-                  <div className="pointer-events-none absolute inset-0">
-                    <div className="nav-item-line absolute top-0 left-1/2 h-[0.9px] w-0 -translate-x-1/2 rounded-full bg-radial-[circle,#FFFFFF_0%,#7C8EA52E_100%] opacity-100 transition-all duration-500 ease-out group-hover/nav-item:w-16" />
-                  </div>
-                  <Link href={href} className="nav-link relative z-5 flex items-center gap-1.5">
-                    <span className="nav-item-text text-tagline-3 font-ibm-plex-mono text-white/70 transition-colors duration-300 group-hover/nav-item:text-white">
-                      {label}
-                    </span>
-                  </Link>
-                </li>
-              ))}
-            </ul>
+          {!isSignedIn ? (
+            <>
+              <ul className="relative hidden items-center gap-6 lg:flex">
+                {GUEST_NAV_ITEMS.map(({ label, href }) => (
+                  <li key={label} className="nav-link-item group/nav-item relative py-2">
+                    <div className="pointer-events-none absolute inset-0">
+                      <div className="nav-item-line absolute top-0 left-1/2 h-[0.9px] w-0 -translate-x-1/2 rounded-full bg-radial-[circle,#FFFFFF_0%,#7C8EA52E_100%] opacity-100 transition-all duration-500 ease-out group-hover/nav-item:w-16" />
+                    </div>
+                    <Link href={href} className="nav-link relative z-5 flex items-center gap-1.5">
+                      <span className="nav-item-text text-tagline-3 font-ibm-plex-mono text-white/70 transition-colors duration-300 group-hover/nav-item:text-white">
+                        {label}
+                      </span>
+                    </Link>
+                  </li>
+                ))}
+              </ul>
 
-            <div className="hidden lg:flex items-center gap-3">
-              <Link
-                href="/sign-in"
-                className="text-tagline-3 font-ibm-plex-mono text-white/80 hover:text-white transition-colors cursor-pointer px-3 py-1.5"
-              >
-                Login
-              </Link>
-              <DefaultLinkButton href="/sign-up" className="w-fit cursor-pointer">
-                Get Started
-              </DefaultLinkButton>
-            </div>
-          </Show>
+              <div className="hidden lg:flex items-center gap-3">
+                <Link
+                  href="/sign-in"
+                  className="text-tagline-3 font-ibm-plex-mono text-white/80 hover:text-white transition-colors cursor-pointer px-3 py-1.5"
+                >
+                  Login
+                </Link>
+                <DefaultLinkButton href="/sign-up" className="w-fit cursor-pointer">
+                  Get Started
+                </DefaultLinkButton>
+              </div>
+            </>
+          ) : (
+            <>
+              <ul className="relative hidden items-center gap-4 lg:flex lg:gap-5">
+                {AUTH_NAV_ITEMS.map(({ label, href }) => (
+                  <li key={label} className="nav-link-item group/nav-item relative py-2">
+                    <div className="pointer-events-none absolute inset-0">
+                      <div className="nav-item-line absolute top-0 left-1/2 h-[0.9px] w-0 -translate-x-1/2 rounded-full bg-radial-[circle,#FFFFFF_0%,#7C8EA52E_100%] opacity-100 transition-all duration-500 ease-out group-hover/nav-item:w-14" />
+                    </div>
+                    <Link href={href} className="nav-link relative z-5 flex items-center">
+                      <span className="nav-item-text text-xs font-ibm-plex-mono text-white/75 transition-colors duration-300 group-hover/nav-item:text-white">
+                        {label}
+                      </span>
+                    </Link>
+                  </li>
+                ))}
+              </ul>
 
-          {/* Authenticated Navigation */}
-          <Show when="signed-in">
-            <ul className="relative hidden items-center gap-4 lg:flex lg:gap-5">
-              {AUTH_NAV_ITEMS.map(({ label, href }) => (
-                <li key={label} className="nav-link-item group/nav-item relative py-2">
-                  <div className="pointer-events-none absolute inset-0">
-                    <div className="nav-item-line absolute top-0 left-1/2 h-[0.9px] w-0 -translate-x-1/2 rounded-full bg-radial-[circle,#FFFFFF_0%,#7C8EA52E_100%] opacity-100 transition-all duration-500 ease-out group-hover/nav-item:w-14" />
-                  </div>
-                  <Link href={href} className="nav-link relative z-5 flex items-center">
-                    <span className="nav-item-text text-xs font-ibm-plex-mono text-white/75 transition-colors duration-300 group-hover/nav-item:text-white">
-                      {label}
-                    </span>
-                  </Link>
-                </li>
-              ))}
-            </ul>
-
-            <div className="hidden lg:flex items-center gap-3">
-              <Link
-                href="/dashboard"
-                className="text-xs font-ibm-plex-mono text-white/90 hover:text-white transition-colors px-3 py-1.5 rounded-xl border border-indigo-500/30 bg-indigo-600/20 hover:bg-indigo-600/30 backdrop-blur-md"
-              >
-                Launch App ➔
-              </Link>
-              <UserButton
-                appearance={{
-                  elements: {
-                    avatarBox: 'w-8 h-8 border border-white/20 shadow-xs',
-                  },
-                }}
-              />
-            </div>
-          </Show>
+              <div className="hidden lg:flex items-center gap-3">
+                <Link
+                  href="/dashboard"
+                  className="text-xs font-ibm-plex-mono text-white/90 hover:text-white transition-colors px-3 py-1.5 rounded-xl border border-indigo-500/30 bg-indigo-600/20 hover:bg-indigo-600/30 backdrop-blur-md"
+                >
+                  Launch App ➔
+                </Link>
+                <button
+                  type="button"
+                  onClick={() => signOut('/')}
+                  title={`Sign out (${user?.email || ''})`}
+                  className="size-8 rounded-full bg-indigo-600 text-white text-xs font-bold border border-white/20 cursor-pointer"
+                >
+                  {(user?.name || user?.email || 'U').slice(0, 2).toUpperCase()}
+                </button>
+              </div>
+            </>
+          )}
 
           {/* Mobile menu hamburger */}
           <button

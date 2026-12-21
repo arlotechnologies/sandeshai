@@ -1,6 +1,5 @@
-import { auth, currentUser } from '@clerk/nextjs/server';
 import { NextResponse } from 'next/server';
-import { DEMO_EMAIL, DEMO_MODE } from '@/src/lib/demo';
+import { getServerArloUser } from '@/src/lib/arlo-server';
 
 export interface AsliMailDashboardData {
   customer: {
@@ -51,29 +50,20 @@ export interface AsliMailDashboardData {
   templatesCount: number;
 }
 
-export async function GET() {
+export async function GET(request: Request) {
   try {
-    let email = '';
-    let name = 'Customer';
-    let uid = 'demo-user';
-
-    if (DEMO_MODE) {
-      email = DEMO_EMAIL;
-      name = 'Demo User';
-      uid = 'cust_demo';
-    } else {
-      const { userId } = await auth();
-      if (!userId) {
-        return NextResponse.json({ error: 'Unauthorized' }, { status: 401 });
-      }
-      const user = await currentUser();
-      email = user?.emailAddresses?.[0]?.emailAddress || '';
-      name = user ? `${user.firstName || ''} ${user.lastName || ''}`.trim() || user.username || 'Customer' : 'Customer';
-      uid = `cust_${userId.slice(-10)}`;
+    const user = await getServerArloUser(request);
+    if (!user) {
+      return NextResponse.json({ error: 'Unauthorized' }, { status: 401 });
     }
+    const email = user.email;
+    const name = user.name || 'Customer';
+    const uid = `cust_${(user.id || 'user').slice(-10)}`;
 
     const backendBase = (process.env.BACKEND_URL || 'http://127.0.0.1:8000').replace(/\/$/, '');
-    const headers: Record<string, string> = email ? { 'X-User-Email': email } : {};
+    const headers: Record<string, string> = {};
+    if (user.accessToken) headers['Authorization'] = `Bearer ${user.accessToken}`;
+    if (email) headers['X-User-Email'] = email;
 
     const [summaryRes, orgsRes] = await Promise.all([
       fetch(`${backendBase}/api/v1/dashboard/summary`, { headers, cache: 'no-store' }).catch(() => null),

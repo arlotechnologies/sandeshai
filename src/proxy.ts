@@ -1,54 +1,70 @@
-import { clerkMiddleware, createRouteMatcher } from '@clerk/nextjs/server';
-import { NextResponse } from 'next/server';
+import { NextRequest, NextResponse } from 'next/server';
 import { DEMO_MODE } from '@/src/lib/demo';
 
-const isPublicRoute = createRouteMatcher([
+const PUBLIC_PREFIXES = [
   '/',
-  '/pricing(.*)',
-  '/about(.*)',
-  '/contact(.*)',
-  '/features(.*)',
-  '/services(.*)',
-  '/team(.*)',
-  '/blog(.*)',
-  '/case-study(.*)',
-  '/privacy(.*)',
-  '/terms(.*)',
-  '/acceptable-use(.*)',
-  '/anti-spam(.*)',
-  '/sign-in(.*)',
-  '/sign-up(.*)',
-  '/login(.*)',
-  '/signup(.*)',
-  '/api/v1/public(.*)',
-  '/api/auth/sync(.*)',
-  '/api/asli-mail(.*)',
-  '/api/admin/verify(.*)',
-  '/invite/accept(.*)',
-]);
+  '/pricing',
+  '/about',
+  '/contact',
+  '/features',
+  '/services',
+  '/team',
+  '/blog',
+  '/case-study',
+  '/privacy',
+  '/terms',
+  '/acceptable-use',
+  '/anti-spam',
+  '/sign-in',
+  '/sign-up',
+  '/login',
+  '/signup',
+  '/forgot-password',
+  '/auth/callback',
+  '/invite/accept',
+  '/api/v1/public',
+  '/api/auth/',
+  '/api/asli-mail',
+  '/api/admin/verify',
+];
 
-export default clerkMiddleware(async (auth, request) => {
-  const { userId } = await auth();
+function isPublicPath(pathname: string): boolean {
+  if (pathname === '/') return true;
+  return PUBLIC_PREFIXES.some((prefix) => prefix !== '/' && pathname.startsWith(prefix));
+}
+
+export default function proxy(request: NextRequest) {
   const { pathname } = request.nextUrl;
+  const hasSessionCookie = Boolean(
+    request.cookies.get('arlo_access_token')?.value ||
+      request.cookies.get('arlo_refresh_token')?.value ||
+      request.cookies.get('nexsas_token')?.value
+  );
 
-  // If already authenticated and visiting sign-in or sign-up, redirect to dashboard
-  if (userId && (pathname.startsWith('/sign-in') || pathname.startsWith('/sign-up') || pathname.startsWith('/login') || pathname.startsWith('/signup'))) {
-    const dashboardUrl = new URL('/dashboard', request.url);
-    return NextResponse.redirect(dashboardUrl);
+  // If already signed in and visiting auth pages, send directly to dashboard
+  if (
+    hasSessionCookie &&
+    (pathname.startsWith('/sign-in') ||
+      pathname.startsWith('/sign-up') ||
+      pathname.startsWith('/login') ||
+      pathname.startsWith('/signup'))
+  ) {
+    return NextResponse.redirect(new URL('/dashboard', request.url));
   }
 
-  // Protect all non-public routes (skipped in local demo mode only)
-  if (!DEMO_MODE && !isPublicRoute(request)) {
-    await auth.protect();
+  // Protect non-public routes (skipped only in local non-production demo mode)
+  if (!DEMO_MODE && !isPublicPath(pathname) && !hasSessionCookie) {
+    const signInUrl = new URL('/sign-in', request.url);
+    signInUrl.searchParams.set('redirect', pathname);
+    return NextResponse.redirect(signInUrl);
   }
-});
+
+  return NextResponse.next();
+}
 
 export const config = {
   matcher: [
-    // Skip Next.js internals and all static files, unless found in search params
     '/((?!_next|[^?]*\\.(?:html?|css|js(?!on)|jpe?g|webp|png|gif|svg|ttf|woff2?|ico|csv|docx?|xlsx?|zip|webmanifest)).*)',
-    // Always run for API routes
     '/(api|trpc)(.*)',
-    '/__clerk/:path*',
   ],
 };

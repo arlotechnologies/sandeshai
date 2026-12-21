@@ -1,6 +1,6 @@
-import { auth, currentUser } from '@clerk/nextjs/server';
 import { NextResponse } from 'next/server';
-import { DEMO_EMAIL, DEMO_MODE } from '@/src/lib/demo';
+import { getServerArloUser } from '@/src/lib/arlo-server';
+import { DEMO_MODE } from '@/src/lib/demo';
 
 // Fail closed when PLATFORM_ADMIN_EMAILS is unset in production
 const DESIGNATED_ADMIN_EMAILS = (process.env.PLATFORM_ADMIN_EMAILS || '')
@@ -8,14 +8,19 @@ const DESIGNATED_ADMIN_EMAILS = (process.env.PLATFORM_ADMIN_EMAILS || '')
   .map((e) => e.trim().toLowerCase())
   .filter(Boolean);
 
-export async function GET() {
+export async function GET(request: Request) {
   try {
+    const user = await getServerArloUser(request);
+    if (!user) {
+      return NextResponse.json({ authorized: false, error: 'Authentication required' }, { status: 401 });
+    }
+
     if (DEMO_MODE) {
       return NextResponse.json({
         authorized: true,
         admin: {
-          userId: 'demo-user',
-          email: DEMO_EMAIL,
+          userId: user.id,
+          email: user.email,
           name: 'Demo Operator',
           role: 'platform_admin',
           verifiedAt: new Date().toISOString(),
@@ -23,23 +28,11 @@ export async function GET() {
       });
     }
 
-    const { userId } = await auth();
-    if (!userId) {
-      return NextResponse.json(
-        { authorized: false, error: 'Authentication required' },
-        { status: 401 }
-      );
-    }
-
-    const user = await currentUser();
-    const email = user?.emailAddresses?.[0]?.emailAddress?.toLowerCase() || '';
-    const isMetadataAdmin = (user?.publicMetadata?.role as string) === 'admin' || (user?.publicMetadata?.is_admin as boolean) === true;
+    const email = user.email.toLowerCase();
     const isDesignatedEmail = DESIGNATED_ADMIN_EMAILS.length > 0 && DESIGNATED_ADMIN_EMAILS.includes(email);
 
-    const isAuthorized = isMetadataAdmin || isDesignatedEmail;
-
-    if (!isAuthorized) {
-      console.warn(`[Security Alert] Unauthorized access attempt to private admin by user ${userId} (${email})`);
+    if (!isDesignatedEmail) {
+      console.warn(`[Security Alert] Unauthorized access attempt to private admin by user ${user.id} (${email})`);
       return NextResponse.json(
         { authorized: false, error: 'Forbidden: Platform Administrator privileges required.' },
         { status: 403 }
@@ -49,18 +42,15 @@ export async function GET() {
     return NextResponse.json({
       authorized: true,
       admin: {
-        userId,
+        userId: user.id,
         email,
-        name: `${user?.firstName || ''} ${user?.lastName || ''}`.trim() || 'Platform Administrator',
+        name: user.name || 'Platform Administrator',
         role: 'platform_admin',
         verifiedAt: new Date().toISOString(),
       },
     });
-  } catch (error: any) {
+  } catch (error: unknown) {
     console.error('[Admin Verify Error]:', error);
-    return NextResponse.json(
-      { authorized: false, error: 'Internal authorization error' },
-      { status: 500 }
-    );
+    return NextResponse.json({ authorized: false, error: 'Internal authorization error' }, { status: 500 });
   }
 }

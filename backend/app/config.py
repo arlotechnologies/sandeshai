@@ -71,9 +71,16 @@ class Settings(BaseSettings):
     database_url_sync: str = "postgresql://nexsas:nexsas_dev@localhost:5432/nexsas"
 
     # Auth & JWT
+    auth_provider: str = "both"  # arlo | local | both
     auth_secret: str = "change-me-in-production"
     jwt_algorithm: str = "HS256"
     access_token_expire_minutes: int = 10080 # 7 days
+
+    # Arlo Auth (https://auth.arlotechnologies.in/docs)
+    arlo_api_url: str = ""        # e.g. https://auth.arlotechnologies.in
+    arlo_client_id: str = ""      # public client ID: arlo_pub_...
+    arlo_secret_key: str = ""     # optional server key: arlo_sk_... (never expose to browser)
+    arlo_jwks_verify: bool = True # verify RS256 at+jwt access tokens using /.well-known/jwks.json
 
     # CORS
     api_rate_per_minute: int = 600  # per API key; 0 disables

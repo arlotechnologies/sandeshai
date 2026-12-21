@@ -21,6 +21,47 @@ logger = logging.getLogger(__name__)
 router = APIRouter(prefix="/auth", tags=["Auth"])
 
 
+@router.get("/config")
+async def get_auth_config():
+    """Public authentication provider metadata for the frontend (never leaks secrets)."""
+    from app.services.arlo_auth_service import ArloAuthService
+
+    s = get_settings()
+    return {
+        "provider": (s.auth_provider or "both").lower(),
+        "arlo_enabled": ArloAuthService.is_configured(),
+        "arlo_api_url": ArloAuthService.base_url() if ArloAuthService.is_configured() else "",
+        "arlo_client_id": (s.arlo_client_id or "").strip() if ArloAuthService.is_configured() else "",
+        "docs_url": "https://auth.arlotechnologies.in/docs",
+    }
+
+
+@router.post("/arlo/sync")
+async def sync_arlo_user(
+    user: User = Depends(get_current_user_from_header),
+    db: AsyncSession = Depends(get_db),
+):
+    """Resolve/provision tenant organization & primary workspace for a verified Arlo Auth user."""
+    org_id, ws_id = await _resolve_user_tenant_ids(user, db)
+    org_row = (await db.execute(select(Organization).where(Organization.id == org_id))).scalar_one_or_none()
+    ws_row = (await db.execute(select(Workspace).where(Workspace.id == ws_id))).scalar_one_or_none()
+    return {
+        "user": {
+            "id": str(user.id),
+            "email": user.email,
+            "name": user.name,
+            "avatar_url": user.avatar_url,
+            "is_verified": user.is_verified,
+            "auth_provider": user.auth_provider or "arlo",
+            "external_auth_id": user.external_auth_id,
+        },
+        "organization_id": str(org_id) if org_id else None,
+        "organization_name": org_row.name if org_row else None,
+        "workspace_id": str(ws_id) if ws_id else None,
+        "workspace_name": ws_row.name if ws_row else None,
+    }
+
+
 class ChangePasswordRequest(BaseModel):
     current_password: str = Field(..., min_length=1)
     new_password: str = Field(..., min_length=8)

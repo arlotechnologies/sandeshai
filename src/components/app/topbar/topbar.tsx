@@ -1,9 +1,9 @@
 'use client';
 
 import { useTheme } from '@/src/context/ThemeContext';
+import { useArloAuth } from '@/src/context/ArloAuthContext';
 import { usePathname } from 'next/navigation';
 import { useState, useRef, useEffect } from 'react';
-import { UserButton } from '@clerk/nextjs';
 import Link from 'next/link';
 import {
   SearchIcon,
@@ -71,6 +71,8 @@ function formatTimeAgo(dateStr: string) {
 export default function Topbar() {
   const pathname = usePathname();
   const { theme, toggleTheme } = useTheme();
+  const { user, signOut } = useArloAuth();
+  const [accountOpen, setAccountOpen] = useState(false);
   const [searchOpen, setSearchOpen] = useState(false);
   const [searchQuery, setSearchQuery] = useState('');
   const [notificationsOpen, setNotificationsOpen] = useState(false);
@@ -148,11 +150,10 @@ export default function Topbar() {
 
   return (
     <header
-      className={`flex h-16 shrink-0 items-center justify-between border-b px-6 lg:px-8 transition-colors duration-200 ${
-        isLight
-          ? 'bg-white border-slate-200/90 text-slate-900 shadow-xs'
-          : 'bg-[#090b10] border-white/10 text-white'
-      }`}
+      className={`flex h-16 shrink-0 items-center justify-between border-b px-6 lg:px-8 transition-colors duration-200 ${isLight
+        ? 'bg-white border-slate-200/90 text-slate-900 shadow-xs'
+        : 'bg-[#090b10] border-white/10 text-white'
+        }`}
     >
       {/* Left: Page Title */}
       <div className="flex flex-col">
@@ -171,20 +172,18 @@ export default function Topbar() {
         {/* Search Bar */}
         <div className="relative">
           {searchOpen ? (
-            <div className={`flex items-center gap-2 rounded-xl border px-3 py-2 transition-all duration-300 shadow-sm ${
-              isLight
-                ? 'bg-slate-50 border-indigo-300 text-slate-900 ring-2 ring-indigo-500/20'
-                : 'bg-background-5 border-purple-500/40 text-white ring-2 ring-purple-500/20'
-            }`}>
+            <div className={`flex items-center gap-2 rounded-xl border px-3 py-2 transition-all duration-300 shadow-sm ${isLight
+              ? 'bg-slate-50 border-indigo-300 text-slate-900 ring-2 ring-indigo-500/20'
+              : 'bg-background-5 border-purple-500/40 text-white ring-2 ring-purple-500/20'
+              }`}>
               <SearchIcon className={`size-4 ${isLight ? 'text-indigo-600' : 'text-purple-400'}`} />
               <input
                 type="text"
                 value={searchQuery}
                 onChange={(e) => setSearchQuery(e.target.value)}
                 placeholder="Search prospects, companies…"
-                className={`bg-transparent font-inter-tight text-tagline-3 w-48 md:w-56 focus:outline-none ${
-                  isLight ? 'text-slate-900 placeholder:text-slate-400' : 'text-white placeholder:text-white/40'
-                }`}
+                className={`bg-transparent font-inter-tight text-tagline-3 w-48 md:w-56 focus:outline-none ${isLight ? 'text-slate-900 placeholder:text-slate-400' : 'text-white placeholder:text-white/40'
+                  }`}
                 autoFocus
                 onBlur={() => {
                   if (!searchQuery) setSearchOpen(false);
@@ -196,9 +195,8 @@ export default function Topbar() {
                   }
                 }}
               />
-              <kbd className={`font-ibm-plex-mono text-[10px] px-1.5 py-0.5 rounded font-semibold ${
-                isLight ? 'bg-slate-200 text-slate-600' : 'bg-background-3 text-white/40'
-              }`}>
+              <kbd className={`font-ibm-plex-mono text-[10px] px-1.5 py-0.5 rounded font-semibold ${isLight ? 'bg-slate-200 text-slate-600' : 'bg-background-3 text-white/40'
+                }`}>
                 ESC
               </kbd>
             </div>
@@ -206,17 +204,15 @@ export default function Topbar() {
             <button
               type="button"
               onClick={() => window.dispatchEvent(new CustomEvent('open-command-palette'))}
-              className={`flex items-center gap-2 rounded-xl border px-3 py-2 transition-all cursor-pointer shadow-xs ${
-                isLight
-                  ? 'bg-slate-50 border-slate-200 text-slate-500 hover:text-slate-900 hover:border-slate-300 hover:bg-slate-100'
-                  : 'bg-background-5 border-white/10 text-white/50 hover:text-white hover:border-white/20'
-              }`}
+              className={`flex items-center gap-2 rounded-xl border px-3 py-2 transition-all cursor-pointer shadow-xs ${isLight
+                ? 'bg-slate-50 border-slate-200 text-slate-500 hover:text-slate-900 hover:border-slate-300 hover:bg-slate-100'
+                : 'bg-background-5 border-white/10 text-white/50 hover:text-white hover:border-white/20'
+                }`}
             >
               <SearchIcon className="size-4" />
               <span className="font-inter-tight text-tagline-3 hidden md:inline">Search…</span>
-              <kbd className={`font-ibm-plex-mono text-[10px] px-1.5 py-0.5 rounded hidden md:inline font-semibold ${
-                isLight ? 'bg-slate-200/80 text-slate-700' : 'bg-background-3 text-white/40'
-              }`}>
+              <kbd className={`font-ibm-plex-mono text-[10px] px-1.5 py-0.5 rounded hidden md:inline font-semibold ${isLight ? 'bg-slate-200/80 text-slate-700' : 'bg-background-3 text-white/40'
+                }`}>
                 ⌘K
               </kbd>
             </button>
@@ -227,11 +223,10 @@ export default function Topbar() {
         <button
           type="button"
           onClick={toggleTheme}
-          className={`flex items-center gap-1.5 px-3 py-2 rounded-xl border font-ibm-plex-mono text-tagline-4 font-semibold transition-all cursor-pointer shadow-xs ${
-            isLight
-              ? 'bg-slate-100 text-slate-800 border-slate-200 hover:bg-slate-200'
-              : 'bg-white/10 text-white border-white/15 hover:bg-white/20'
-          }`}
+          className={`flex items-center gap-1.5 px-3 py-2 rounded-xl border font-ibm-plex-mono text-tagline-4 font-semibold transition-all cursor-pointer shadow-xs ${isLight
+            ? 'bg-slate-100 text-slate-800 border-slate-200 hover:bg-slate-200'
+            : 'bg-white/10 text-white border-white/15 hover:bg-white/20'
+            }`}
           title={`Switch to ${isLight ? 'Dark Obsidian' : 'Bright Light'} Theme`}
         >
           {isLight ? (
@@ -252,11 +247,10 @@ export default function Topbar() {
           <button
             type="button"
             onClick={() => setNotificationsOpen(!notificationsOpen)}
-            className={`relative p-2.5 rounded-xl border transition-all cursor-pointer shadow-xs ${
-              isLight
-                ? 'bg-slate-50 border-slate-200 text-slate-600 hover:text-slate-900 hover:bg-slate-100'
-                : 'bg-background-5 border-white/10 text-white/60 hover:text-white hover:bg-white/5'
-            }`}
+            className={`relative p-2.5 rounded-xl border transition-all cursor-pointer shadow-xs ${isLight
+              ? 'bg-slate-50 border-slate-200 text-slate-600 hover:text-slate-900 hover:bg-slate-100'
+              : 'bg-background-5 border-white/10 text-white/60 hover:text-white hover:bg-white/5'
+              }`}
             title="Notifications"
           >
             <BellIcon className="size-4.5" />
@@ -267,11 +261,10 @@ export default function Topbar() {
 
           {/* Notifications Dropdown Popover */}
           {notificationsOpen && (
-            <div className={`absolute right-0 mt-3 w-80 md:w-96 rounded-2xl border p-4 shadow-2xl z-50 ${
-              isLight
-                ? 'bg-white border-slate-200 text-slate-900'
-                : 'bg-[#121620] border-white/15 text-white'
-            }`}>
+            <div className={`absolute right-0 mt-3 w-80 md:w-96 rounded-2xl border p-4 shadow-2xl z-50 ${isLight
+              ? 'bg-white border-slate-200 text-slate-900'
+              : 'bg-[#121620] border-white/15 text-white'
+              }`}>
               <div className={`flex items-center justify-between border-b pb-3 mb-3 ${isLight ? 'border-slate-100' : 'border-white/10'}`}>
                 <div className="flex items-center gap-2">
                   <h4 className="font-inter-tight text-tagline-2 font-semibold">Notifications</h4>
@@ -285,9 +278,8 @@ export default function Topbar() {
                   <button
                     type="button"
                     onClick={markAllRead}
-                    className={`font-ibm-plex-mono text-[11px] hover:underline cursor-pointer ${
-                      isLight ? 'text-indigo-600' : 'text-indigo-400'
-                    }`}
+                    className={`font-ibm-plex-mono text-[11px] hover:underline cursor-pointer ${isLight ? 'text-indigo-600' : 'text-indigo-400'
+                      }`}
                   >
                     Mark all read
                   </button>
@@ -309,15 +301,14 @@ export default function Topbar() {
                     <div
                       key={n.id}
                       onClick={() => !n.is_read && markSingleRead(n.id)}
-                      className={`p-3 rounded-xl border transition-all flex gap-3 cursor-pointer ${
-                        isLight
-                          ? !n.is_read
-                            ? 'bg-indigo-50/50 border-indigo-100'
-                            : 'bg-slate-50 border-slate-100'
-                          : !n.is_read
+                      className={`p-3 rounded-xl border transition-all flex gap-3 cursor-pointer ${isLight
+                        ? !n.is_read
+                          ? 'bg-indigo-50/50 border-indigo-100'
+                          : 'bg-slate-50 border-slate-100'
+                        : !n.is_read
                           ? 'bg-indigo-900/20 border-indigo-500/30'
                           : 'bg-white/[0.02] border-white/5'
-                      }`}
+                        }`}
                     >
                       <div className="shrink-0 mt-0.5">
                         {n.type === 'INTERESTED_REPLY' || n.type === 'reply' ? (
@@ -352,9 +343,8 @@ export default function Topbar() {
                 <Link
                   href="/inbox"
                   onClick={() => setNotificationsOpen(false)}
-                  className={`font-ibm-plex-mono text-tagline-4 hover:underline ${
-                    isLight ? 'text-indigo-600 font-medium' : 'text-indigo-400'
-                  }`}
+                  className={`font-ibm-plex-mono text-tagline-4 hover:underline ${isLight ? 'text-indigo-600 font-medium' : 'text-indigo-400'
+                    }`}
                 >
                   View Unified Inbox →
                 </Link>
@@ -369,11 +359,10 @@ export default function Topbar() {
         {/* Support Link */}
         <Link
           href="/contact"
-          className={`flex items-center gap-1.5 px-3 py-2 rounded-xl font-inter-tight text-tagline-3 font-medium transition-all cursor-pointer border ${
-            isLight
-              ? 'text-slate-600 border-slate-200 hover:text-emerald-600 hover:border-emerald-200 hover:bg-emerald-50/60'
-              : 'text-white/60 border-white/10 hover:text-white hover:border-white/20 hover:bg-white/5'
-          }`}
+          className={`flex items-center gap-1.5 px-3 py-2 rounded-xl font-inter-tight text-tagline-3 font-medium transition-all cursor-pointer border ${isLight
+            ? 'text-slate-600 border-slate-200 hover:text-emerald-600 hover:border-emerald-200 hover:bg-emerald-50/60'
+            : 'text-white/60 border-white/10 hover:text-white hover:border-white/20 hover:bg-white/5'
+            }`}
           title="Support"
         >
           <HeadphonesIcon className="size-4" />
@@ -384,24 +373,41 @@ export default function Topbar() {
         <div className="flex items-center pl-1">
           {DEMO_MODE ? (
             <span
-              className={`inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full font-ibm-plex-mono text-[11px] font-semibold border ${
-                isLight
-                  ? 'bg-indigo-50 text-indigo-700 border-indigo-200'
-                  : 'bg-indigo-500/15 text-indigo-300 border-indigo-500/30'
-              }`}
+              className={`inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full font-ibm-plex-mono text-[11px] font-semibold border ${isLight
+                ? 'bg-indigo-50 text-indigo-700 border-indigo-200'
+                : 'bg-indigo-500/15 text-indigo-300 border-indigo-500/30'
+                }`}
               title="Local Demo Mode Active"
             >
               <span className="size-1.5 rounded-full bg-emerald-500" />
               DEMO
             </span>
           ) : (
-            <UserButton
-              appearance={{
-                elements: {
-                  avatarBox: 'w-8 h-8 rounded-full border border-indigo-500/30 shadow-xs',
-                },
-              }}
-            />
+            <div className="relative">
+              <button
+                type="button"
+                onClick={() => setAccountOpen((v) => !v)}
+                className="flex size-8 items-center justify-center rounded-full bg-indigo-600 text-xs font-bold text-white border border-indigo-400/40 cursor-pointer"
+                title={user?.email || 'Account'}
+              >
+                {(user?.name || user?.email || 'U').slice(0, 2).toUpperCase()}
+              </button>
+              {accountOpen && (
+                <div className={`absolute right-0 mt-2 w-56 rounded-xl border p-2 shadow-xl z-50 text-xs font-ibm-plex-mono ${
+                  isLight ? 'bg-white border-slate-200 text-slate-800' : 'bg-[#121620] border-white/15 text-white'
+                }`}>
+                  <div className="px-2 py-1.5 border-b border-white/10 mb-1">
+                    <div className="font-semibold truncate">{user?.name || 'User'}</div>
+                    <div className="opacity-60 truncate">{user?.email || ''}</div>
+                  </div>
+                  <Link href="/settings/security" onClick={() => setAccountOpen(false)} className="block px-2 py-1.5 rounded-lg hover:bg-white/10">Security & 2FA</Link>
+                  <Link href="/settings" onClick={() => setAccountOpen(false)} className="block px-2 py-1.5 rounded-lg hover:bg-white/10">Settings</Link>
+                  <button type="button" onClick={() => signOut('/')} className="w-full text-left px-2 py-1.5 rounded-lg text-rose-400 hover:bg-rose-500/10 cursor-pointer">
+                    Sign Out
+                  </button>
+                </div>
+              )}
+            </div>
           )}
         </div>
       </div>

@@ -13,6 +13,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from app.config import get_settings
 from app.database import get_db
 from app.models.models import MemberRole, OrganizationMember, User, Workspace
+from app.services.arlo_auth_service import ArloAuthError, ArloAuthService
 from app.utils.jwt import decode_access_token
 
 
@@ -36,10 +37,32 @@ async def get_current_user_from_header(
 
     if authorization and authorization.startswith("Bearer "):
         token = authorization.replace("Bearer ", "").strip()
-        payload = decode_access_token(token)
+        provider_mode = (settings.auth_provider or "both").lower()
+        payload = None
+
+        # 1. Try local HS256 JWT first when local auth is allowed
+        if provider_mode in ("local", "both"):
+            payload = decode_access_token(token)
+
         if payload:
             user_id = payload.get("sub")
             user_email = payload.get("email")
+        elif provider_mode in ("arlo", "both") and ArloAuthService.is_configured():
+            # 2. Verify against Arlo Auth (RS256 JWKS / Server API / /me) and resolve/provision local tenant user
+            try:
+                identity = await ArloAuthService.verify_access_token(token)
+                arlo_user = await ArloAuthService.get_or_provision_user(db, identity, bearer_token=token)
+            except ArloAuthError as exc:
+                raise HTTPException(
+                    status_code=status.HTTP_401_UNAUTHORIZED,
+                    detail=f"Invalid or expired Arlo Auth token: {exc}",
+                )
+            if not arlo_user.is_active:
+                raise HTTPException(
+                    status_code=status.HTTP_403_FORBIDDEN,
+                    detail="User account has been suspended.",
+                )
+            return arlo_user
         else:
             raise HTTPException(
                 status_code=status.HTTP_401_UNAUTHORIZED,

@@ -31,6 +31,7 @@ python -c "from cryptography.fernet import Fernet; print('ENCRYPTION_KEY=' + Fer
    - **`sandesh-postgres`** (Managed PostgreSQL — or override `DATABASE_URL` with your Neon/AWS RDS URL)
 4. Fill in the prompted `sync: false` secrets:
    - `ENCRYPTION_KEY`, `N8N_WEBHOOK_SECRET`, `GROQ_API_KEY`
+   - `ARLO_API_URL` (`https://auth.arlotechnologies.in`), `ARLO_CLIENT_ID` (`arlo_pub_...`), optional `ARLO_SECRET_KEY` (`arlo_sk_...`)
    - `APP_URL` = your Vercel URL (e.g. `https://sandeshai.vercel.app`)
    - `BACKEND_URL` = your Render API URL (e.g. `https://sandesh-api.onrender.com`)
    - `ALLOWED_CORS_ORIGINS` = `https://sandeshai.vercel.app` (comma-separated if custom domain added)
@@ -47,14 +48,10 @@ python -c "from cryptography.fernet import Fernet; print('ENCRYPTION_KEY=' + Fer
    - `BACKEND_URL` = `https://<your-render-or-aws-api-url>` (no trailing slash)
    - `NEXT_PUBLIC_API_URL` = `https://<your-render-or-aws-api-url>/api/v1`
    - `NEXT_PUBLIC_DEMO_MODE` = `false` (must stay `false` in production)
-   - `NEXT_PUBLIC_CLERK_PUBLISHABLE_KEY` = your Clerk **live** publishable key (`pk_live_...`)
-   - `CLERK_SECRET_KEY` = your Clerk **live** secret key (`sk_live_...`)
-   - `NEXT_PUBLIC_CLERK_SIGN_IN_URL` = `/sign-in`
-   - `NEXT_PUBLIC_CLERK_SIGN_UP_URL` = `/sign-up`
-   - `NEXT_PUBLIC_CLERK_AFTER_SIGN_IN_URL` = `/dashboard`
-   - `NEXT_PUBLIC_CLERK_AFTER_SIGN_UP_URL` = `/onboarding`
-   - `NEXT_PUBLIC_CLERK_AFTER_SIGN_OUT_URL` = `/`
+   - `NEXT_PUBLIC_ARLO_API_URL` = `https://auth.arlotechnologies.in`
+   - `NEXT_PUBLIC_ARLO_CLIENT_ID` = your Arlo Auth **production** public client ID (`arlo_pub_...`)
    - `PLATFORM_ADMIN_EMAILS` = comma-separated operator emails (fails closed if unset)
+   - *(In Arlo Auth Console, add `https://<your-vercel-domain>/auth/callback` to allowed return URLs for Google/GitHub PKCE OAuth.)*
 4. Deploy and copy the final production URL back into backend `APP_URL` and `ALLOWED_CORS_ORIGINS`.
 
 ---
@@ -99,7 +96,8 @@ python -c "from cryptography.fernet import Fernet; print('ENCRYPTION_KEY=' + Fer
 - [ ] `NEXT_PUBLIC_DEMO_MODE=false` (or unset) on Vercel
 - [ ] Strong unique `AUTH_SECRET`, `ENCRYPTION_KEY`, `N8N_WEBHOOK_SECRET`
 - [ ] `PLATFORM_ADMIN_EMAILS` configured on Vercel
-- [ ] Clerk live keys (`pk_live_...` / `sk_live_...`) + allowed domain configured in Clerk Dashboard
+- [ ] `ARLO_API_URL`, `ARLO_CLIENT_ID`, and `NEXT_PUBLIC_ARLO_API_URL` / `NEXT_PUBLIC_ARLO_CLIENT_ID` configured (optional `ARLO_SECRET_KEY` on backend only)
+- [ ] `https://<your-vercel-domain>/auth/callback` added to Arlo Auth allowed return URLs
 - [ ] `ALLOWED_CORS_ORIGINS` matches exact Vercel domain(s)
 - [ ] `GET /api/v1/health/ready` returns `200 {"status":"ready","database":"ok"}`
 - [ ] Test email sent via Amazon SES / Resend relay and verified in `/email-logs`

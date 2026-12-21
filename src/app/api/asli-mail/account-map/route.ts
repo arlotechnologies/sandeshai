@@ -1,5 +1,5 @@
-import { auth, currentUser } from '@clerk/nextjs/server';
 import { NextResponse } from 'next/server';
+import { getServerArloUser } from '@/src/lib/arlo-server';
 
 export interface UserAccountMapping {
   sandesh_user_id: string;
@@ -11,24 +11,19 @@ export interface UserAccountMapping {
   mapped_at: string;
 }
 
-export async function POST() {
+export async function POST(request: Request) {
   try {
-    const { userId } = await auth();
-    if (!userId) {
+    const user = await getServerArloUser(request);
+    if (!user) {
       return NextResponse.json({ error: 'Unauthorized' }, { status: 401 });
     }
 
-    const user = await currentUser();
-    const email = user?.emailAddresses?.[0]?.emailAddress || '';
-    const name = user ? `${user.firstName || ''} ${user.lastName || ''}`.trim() || user.username || 'User' : 'User';
-
-    // Persistent deterministic mapping key
     const mapping: UserAccountMapping = {
-      sandesh_user_id: userId,
-      asli_mail_user_id: Math.abs(hashCode(userId)),
-      asli_mail_customer_uid: `cust_${userId.slice(-10)}`,
-      email,
-      name,
+      sandesh_user_id: user.id,
+      asli_mail_user_id: Math.abs(hashCode(user.id)),
+      asli_mail_customer_uid: `cust_${user.id.slice(-10)}`,
+      email: user.email,
+      name: user.name,
       status: 'active',
       mapped_at: new Date().toISOString(),
     };
@@ -38,12 +33,10 @@ export async function POST() {
       message: 'Sandesh AI user mapped to ASLI Mail customer record successfully.',
       mapping,
     });
-  } catch (error: any) {
+  } catch (error: unknown) {
+    const msg = error instanceof Error ? error.message : 'Unknown error';
     console.error('[User Mapping Error]:', error);
-    return NextResponse.json(
-      { error: 'Failed to synchronize customer mapping', details: error?.message },
-      { status: 500 }
-    );
+    return NextResponse.json({ error: 'Failed to synchronize customer mapping', details: msg }, { status: 500 });
   }
 }
 
@@ -52,7 +45,7 @@ function hashCode(str: string): number {
   for (let i = 0; i < str.length; i++) {
     const char = str.charCodeAt(i);
     hash = (hash << 5) - hash + char;
-    hash |= 0; // Convert to 32bit integer
+    hash |= 0;
   }
   return hash;
 }

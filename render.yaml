@@ -44,8 +44,16 @@ services:
           type: keyvalue
           name: sandesh-valkey
           property: connectionString
+      - key: AUTH_PROVIDER
+        value: both
       - key: AUTH_SECRET
         generateValue: true
+      - key: ARLO_API_URL
+        value: https://auth.arlotechnologies.in
+      - key: ARLO_CLIENT_ID
+        sync: false
+      - key: ARLO_SECRET_KEY
+        sync: false
       - key: ENCRYPTION_KEY
         sync: false
       - key: APP_URL
